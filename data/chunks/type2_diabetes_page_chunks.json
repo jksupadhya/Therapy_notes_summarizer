@@ -1,0 +1,52 @@
+[
+  {
+    "page": 1,
+    "title": "Overview of Type 2 Diabetes Mellitus",
+    "text": "Type 2 Diabetes Mellitus (T2DM) is a chronic metabolic disorder characterized by hyperglycemia resulting from insulin resistance and relative insulin deficiency. T2DM typically develops gradually, often in adult patients, but rates in younger populations have been rising. The pathology involves impaired insulin action in peripheral tissues (such as muscle and adipose tissue) combined with progressive pancreatic beta-cell dysfunction. Major risk factors include obesity, sedentary lifestyle, family history, advanced age, and certain ethnic backgrounds. Chronic hyperglycemia leads to microvascular and macrovascular complications affecting the eyes, kidneys, nerves, heart, and blood vessels. Epidemiology: Prevalence has increased globally with lifestyle changes and aging populations. Pathophysiology: Insulin resistance reduces glucose uptake in muscle and fat; hepatic glucose production becomes inappropriately high; beta-cell exhaustion reduces insulin secretion over time. Clinical relevance: Early detection and management are crucial to reduce complications."
+  },
+  {
+    "page": 2,
+    "title": "Etiology and Risk Factors",
+    "text": "Type 2 diabetes arises from an interplay of genetic predisposition and environmental influences. Multiple genes increase susceptibility to insulin resistance and beta-cell dysfunction. Environmental contributors include chronic caloric excess, high intake of refined carbohydrates, physical inactivity, and exposure to obesogenic environments. Risk factors include obesity (especially central/visceral adiposity); family history of diabetes; age >45 years; sedentary lifestyle; hypertension and dyslipidemia; history of gestational diabetes or PCOS; and certain ethnic groups. Screening recommendations: Adults aged ≥35-45 should undergo screening every 3 years; earlier and more frequent screening for individuals with risk factors."
+  },
+  {
+    "page": 3,
+    "title": "Clinical Presentation",
+    "text": "Symptoms: Polyuria, polydipsia, polyphagia with weight changes, fatigue, blurred vision, slow wound healing, increased infections. Signs: Overweight or central obesity; acanthosis nigricans; hypertension. Many patients are asymptomatic and diagnosed during routine screening or incidentally from blood tests."
+  },
+  {
+    "page": 4,
+    "title": "Diagnostic Criteria and Laboratory Evaluation",
+    "text": "Diagnostic tests include fasting plasma glucose, 2-hour OGTT, and HbA1c. Diagnostic thresholds: Diabetes: FPG ≥126 mg/dL, 2-hour OGTT ≥200 mg/dL, or HbA1c ≥6.5%. Prediabetes: FPG 100–125 mg/dL or HbA1c 5.7–6.4%. Additional tests: lipid panel, urine albumin-to-creatinine ratio, liver function tests, electrolytes and kidney function."
+  },
+  {
+    "page": 5,
+    "title": "Acute and Chronic Complications",
+    "text": "Acute complications: Hyperosmolar hyperglycemic state; hypoglycemia related to medications. Chronic microvascular complications: Diabetic retinopathy, nephropathy, neuropathy. Macrovascular complications: Accelerated atherosclerotic cardiovascular disease (coronary artery disease, stroke, peripheral arterial disease). Prevention and early detection of complications are central aims of management."
+  },
+  {
+    "page": 6,
+    "title": "Lifestyle Management and Non-Pharmacologic Interventions",
+    "text": "Lifestyle interventions: Dietary modification (calorie reduction, limit refined carbs, emphasize whole foods), physical activity (≥150 minutes/week plus resistance training), weight management (structured support for sustained weight loss), smoking cessation and moderation of alcohol. Behavioral support: DSME/S, motivational interviewing, and goal-setting."
+  },
+  {
+    "page": 7,
+    "title": "Pharmacologic Management - Oral Agents",
+    "text": "First-line therapy: Metformin. Other oral agents: Sulfonylureas (glipizide), DPP-4 inhibitors (sitagliptin), SGLT2 inhibitors (empagliflozin), TZDs (pioglitazone). Personalize choice based on comorbidities, hypoglycemia risk, weight effects, cost, and preference."
+  },
+  {
+    "page": 8,
+    "title": "Pharmacologic Management - Injectables and Advanced Therapies",
+    "text": "Injectables: GLP-1 receptor agonists (liraglutide, semaglutide); Insulin therapy (basal insulin and combination therapy). Indications: Severe hyperglycemia at diagnosis, failure of oral agents to achieve targets."
+  },
+  {
+    "page": 9,
+    "title": "Medications - Dosing, Monitoring, and Side Effects",
+    "text": "Monitoring: SMBG, periodic HbA1c every 3 months until stable then every 6 months; monitor renal function for dose adjustments. Common adverse effects: Metformin (GI upset), SGLT2 inhibitors (genitourinary infections), GLP-1 RAs (nausea), sulfonylureas (hypoglycemia)."
+  },
+  {
+    "page": 10,
+    "title": "Precautions, Patient Education, and Follow-up",
+    "text": "Vaccinations: influenza, pneumococcal, hepatitis B; Foot care: daily inspection and prompt ulcer care; Education on hypoglycemia recognition and rescue. Follow-up: monitor HbA1c, BP, lipids, renal function and eye exams; refer to endocrinology for complex cases."
+  }
+]

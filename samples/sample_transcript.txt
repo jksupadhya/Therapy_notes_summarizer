@@ -1,0 +1,31 @@
+[00:00:00] Therapist: Hi — it's good to see you today. Welcome. My name is Dr. Sarah Mitchell. How have you been since our last session?
+
+[00:00:06] Client: I've been okay. A bit more anxious than usual this week. Work has been busy and I haven't been sleeping well. My husband James has noticed I'm more stressed too.
+
+[00:00:15] Therapist: I'm sorry to hear that. Can you tell me what felt most stressful at work?
+
+[00:00:20] Client: There's a new project with a tight deadline. I keep worrying that I won't deliver what the team expects. I also feel guilty taking time off, even when I'm exhausted.
+
+[00:00:30] Therapist: Those feelings are completely understandable. It sounds like you're experiencing some perfectionism and concerns about meeting expectations. Let's explore some coping strategies. Have you tried the breathing exercises we discussed last week?
+
+[00:00:45] Client: Yes, I did a few times. It helped a little, but I haven't been consistent. I also started journaling as you suggested. That's been more helpful actually.
+
+[00:01:00] Therapist: That's wonderful progress. Journaling can be a powerful tool for processing emotions. Let's build on that. I'd like to suggest we incorporate mindfulness meditation into your routine. Even 10 minutes daily can reduce anxiety significantly.
+
+[00:01:15] Client: That sounds doable. I've never done meditation before though. Is it difficult?
+
+[00:01:20] Therapist: Not at all. We can start with a simple guided meditation. I'll also recommend some apps you can use at home. Combined with your journaling and breathing exercises, this should help you manage stress better.
+
+[00:01:35] Client: I think that would help. Also, my yoga practice has been helpful. James keeps encouraging me to do it more often.
+
+[00:01:45] Therapist: Excellent. It sounds like you have a good support system with James. Have you talked to him about how he can help you with the work stress?
+
+[00:02:00] Client: Not really. I guess I should. I sometimes worry I'm burdening him with my problems.
+
+[00:02:10] Therapist: That's something we can work on — learning to share your feelings without shame. James clearly cares about you. Before we end, let's recap your action items for this week: continue journaling, try the breathing exercises daily, start a 10-minute mindfulness practice, and have an open conversation with James about your work concerns.
+
+[00:02:30] Client: Sounds good. I'll start the meditation this week.
+
+[00:02:35] Therapist: Perfect. We've made good progress today. I'm confident these tools will help. See you next week.
+
+— end of transcript —

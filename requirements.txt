@@ -1,0 +1,23 @@
+# Backend API (FastAPI). The frontend is a separate React app (see frontend/).
+fastapi>=0.95.0
+uvicorn[standard]>=0.22.0
+python-multipart>=0.0.6
+python-dotenv>=1.0.0
+requests>=2.31.0
+
+# AI / data
+openai>=1.0.0
+numpy>=1.24.0
+pandas>=2.0.0
+pydub>=0.25.1
+
+# RAG / QnA
+chromadb>=0.4.0
+tiktoken>=0.5.0
+
+# Azure (optional — used when AZURE_OPENAI_* env vars are set)
+azure-ai-textanalytics>=5.3.0
+azure-cognitiveservices-speech>=1.23.0
+# azure-ai-openai wheels are platform/Python-version dependent; install only if
+# you use Azure OpenAI features:
+# azure-ai-openai>=1.0.0
