@@ -29,6 +29,18 @@ const STATUS_COLORS: Record<Appointment["status"], string> = {
   "no-show": "#92400e",
 };
 
+const STANDARD_SLOTS = [
+  { time: "09:00", label: "09:00 AM" },
+  { time: "10:00", label: "10:00 AM" },
+  { time: "11:00", label: "11:00 AM" },
+  { time: "12:00", label: "12:00 PM" },
+  { time: "14:00", label: "02:00 PM" },
+  { time: "14:30", label: "02:30 PM" },
+  { time: "15:00", label: "03:00 PM" },
+  { time: "16:00", label: "04:00 PM" },
+  { time: "17:00", label: "05:00 PM" },
+];
+
 function todayStr() {
   return new Date().toISOString().split("T")[0];
 }
@@ -76,6 +88,7 @@ export default function Appointments() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
+  const [bookedSlots, setBookedSlots] = useState<string[]>([]);
 
   // filter
   const [filterStatus, setFilterStatus] = useState<string>("all");
@@ -99,6 +112,23 @@ export default function Appointments() {
   }
 
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (!form.appointment_date || !showModal) {
+      setBookedSlots([]);
+      return;
+    }
+    api.getBookedSlots(form.appointment_date)
+      .then((res) => {
+        const curAppt = editId ? appointments.find((a) => a.id === editId) : null;
+        const curTime = curAppt ? curAppt.appointment_time.slice(0, 5) : null;
+        const filtered = (res.booked_slots || [])
+          .map((t) => t.slice(0, 5))
+          .filter((t) => !(editId && t === curTime));
+        setBookedSlots(filtered);
+      })
+      .catch((err) => console.error(err));
+  }, [form.appointment_date, showModal, editId]);
 
   function openCreate() {
     setEditId(null);
@@ -125,6 +155,13 @@ export default function Appointments() {
     if (!form.patient_name.trim()) { setFormError("Patient name is required."); return; }
     if (!form.appointment_date) { setFormError("Date is required."); return; }
     if (!form.appointment_time) { setFormError("Time is required."); return; }
+
+    const isBooked = form.status !== "cancelled" && bookedSlots.includes(form.appointment_time.slice(0, 5));
+    if (isBooked) {
+      setFormError(`The time slot at ${formatTime(form.appointment_time)} on ${form.appointment_date} is already booked by another patient.`);
+      return;
+    }
+
     setSaving(true);
     setFormError("");
     try {
@@ -475,9 +512,77 @@ export default function Appointments() {
                   type="time"
                   value={form.appointment_time}
                   onChange={(e) => setForm((f) => ({ ...f, appointment_time: e.target.value }))}
+                  style={{
+                    borderColor: form.status !== "cancelled" && bookedSlots.includes(form.appointment_time.slice(0, 5)) ? "var(--danger, #dc2626)" : undefined,
+                  }}
                 />
               </div>
             </div>
+
+            {/* Time Slot Availability Grid */}
+            {form.appointment_date && (
+              <div style={{ marginTop: "0.75rem", padding: "0.65rem 0.85rem", background: "var(--bg-alt)", borderRadius: "8px", border: "1px solid var(--border)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.4rem" }}>
+                  <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--text)" }}>
+                    Time Slot Availability:
+                  </span>
+                  <div style={{ display: "flex", gap: "0.6rem", fontSize: "0.72rem" }}>
+                    <span style={{ display: "flex", alignItems: "center", gap: "0.2rem", color: "var(--accent-dark, #059669)" }}>
+                      <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#10b981", display: "inline-block" }} /> Available
+                    </span>
+                    <span style={{ display: "flex", alignItems: "center", gap: "0.2rem", color: "var(--error, #ef4444)" }}>
+                      <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#ef4444", display: "inline-block" }} /> 🔒 Booked
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+                  {STANDARD_SLOTS.map((s) => {
+                    const booked = form.status !== "cancelled" && bookedSlots.includes(s.time);
+                    const selected = form.appointment_time.slice(0, 5) === s.time;
+                    return (
+                      <button
+                        key={s.time}
+                        type="button"
+                        disabled={booked}
+                        onClick={() => setForm((f) => ({ ...f, appointment_time: s.time }))}
+                        style={{
+                          padding: "0.35rem 0.65rem",
+                          borderRadius: "6px",
+                          fontSize: "0.78rem",
+                          fontWeight: selected ? 700 : 500,
+                          cursor: booked ? "not-allowed" : "pointer",
+                          border: selected
+                            ? "2px solid var(--primary, #0284c7)"
+                            : "1px solid var(--border)",
+                          background: booked
+                            ? "#fee2e2"
+                            : selected
+                            ? "var(--primary-bg, #e0f2fe)"
+                            : "var(--surface)",
+                          color: booked
+                            ? "#991b1b"
+                            : selected
+                            ? "var(--primary-dark, #0369a1)"
+                            : "var(--text)",
+                          opacity: booked ? 0.75 : 1,
+                          textDecoration: booked ? "line-through" : "none",
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        {s.label} {booked ? "🔒" : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {form.status !== "cancelled" && bookedSlots.includes(form.appointment_time.slice(0, 5)) && (
+                  <div style={{ marginTop: "0.5rem", fontSize: "0.78rem", color: "#dc2626", fontWeight: 600 }}>
+                    ⚠️ This time slot ({formatTime(form.appointment_time)}) is already booked. Please choose an available time.
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="field" style={{ marginTop: "0.75rem" }}>
               <label htmlFor="apt-type">Appointment type</label>
@@ -553,7 +658,11 @@ export default function Appointments() {
               <button className="btn btn-secondary" onClick={() => setShowModal(false)} disabled={saving}>
                 Cancel
               </button>
-              <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
+              <button
+                className="btn btn-primary"
+                onClick={handleSave}
+                disabled={saving || (form.status !== "cancelled" && bookedSlots.includes(form.appointment_time.slice(0, 5)))}
+              >
                 {saving ? <span className="spinner" /> : editId ? "Save changes" : "Create appointment"}
               </button>
             </div>

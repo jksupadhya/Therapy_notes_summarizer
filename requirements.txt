@@ -5,10 +5,16 @@ python-multipart>=0.0.6
 python-dotenv>=1.0.0
 requests>=2.31.0
 
-# AI / data
-openai>=1.0.0
+# Security & Authentication
+bcrypt>=4.0.0
+pyjwt>=2.8.0
+
+# AI / ML / NLP
 numpy>=1.24.0
 pandas>=2.0.0
+scikit-learn>=1.6.0
+joblib>=1.5.0
+SpeechRecognition>=3.10.0
 pydub>=0.25.1
 
 # RAG / QnA

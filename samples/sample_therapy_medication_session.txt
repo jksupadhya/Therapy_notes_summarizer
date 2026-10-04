@@ -1,0 +1,7 @@
+Doctor: Good morning. Today is our clinical medication review. How are you tolerating your prescribed medications?
+Patient: Good morning Doctor. The Sertraline 50 milligrams daily in the morning has been really helpful. My mood feels more stable and less depressed.
+Doctor: That is encouraging. Have you noticed any side effects like nausea, dry mouth, or headaches?
+Patient: No stomach issues, but I had mild tension headaches twice last week, so I took a Dolo 650 tablet as needed, and it resolved quickly.
+Doctor: Very good. And how about the Propranolol 20 milligrams for your situational anxiety and tachycardia before presentations?
+Patient: I took the Propranolol once before my department meeting, and it stopped my hands from shaking and kept my heart rate calm.
+Doctor: Excellent. We will continue Sertraline 50 milligrams daily, keep Propranolol 20 milligrams as needed for performance anxiety, and monitor your sleep and blood pressure.

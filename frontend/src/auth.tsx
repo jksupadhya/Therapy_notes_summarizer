@@ -1,9 +1,13 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 
+export type UserRole = "therapist" | "patient";
+
 interface AuthState {
   token: string | null;
   username: string;
-  login: (token: string, username: string) => void;
+  name: string;
+  role: UserRole;
+  login: (token: string, username: string, name?: string, role?: UserRole) => void;
   logout: () => void;
 }
 
@@ -11,26 +15,44 @@ const AuthContext = createContext<AuthState | undefined>(undefined);
 
 const TOKEN_KEY = "tns_token";
 const USER_KEY = "tns_user";
+const NAME_KEY = "tns_name";
+const ROLE_KEY = "tns_role";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
   const [username, setUsername] = useState<string>(() => localStorage.getItem(USER_KEY) || "");
+  const [name, setName] = useState<string>(() => localStorage.getItem(NAME_KEY) || "");
+  const [role, setRole] = useState<UserRole>(() => (localStorage.getItem(ROLE_KEY) as UserRole) || "therapist");
 
-  const login = (newToken: string, newUser: string) => {
+  const login = (newToken: string, newUser: string, newName?: string, newRole?: UserRole) => {
+    const userRole = newRole || "therapist";
+    const displayName = newName || newUser;
     localStorage.setItem(TOKEN_KEY, newToken);
     localStorage.setItem(USER_KEY, newUser);
+    localStorage.setItem(NAME_KEY, displayName);
+    localStorage.setItem(ROLE_KEY, userRole);
     setToken(newToken);
     setUsername(newUser);
+    setName(displayName);
+    setRole(userRole);
   };
 
   const logout = () => {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(NAME_KEY);
+    localStorage.removeItem(ROLE_KEY);
     setToken(null);
     setUsername("");
+    setName("");
+    setRole("therapist");
   };
 
-  return <AuthContext.Provider value={{ token, username, login, logout }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ token, username, name, role, login, logout }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {

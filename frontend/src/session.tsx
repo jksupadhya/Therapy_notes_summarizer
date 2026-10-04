@@ -21,6 +21,8 @@ interface SessionState {
   setSoap: (s: string) => void;
   birp: string;
   setBirp: (s: string) => void;
+  combinedNote: string;
+  setCombinedNote: (s: string) => void;
   labReport: string;
   setLabReport: (s: string) => void;
   qnaHistory: QnAEntry[];
@@ -49,6 +51,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [entities, setEntities] = useState("");
   const [soap, setSoap] = useState("");
   const [birp, setBirp] = useState("");
+  const [combinedNote, setCombinedNote] = useState("");
   const [labReport, setLabReport] = useState("");
   const [qnaHistory, setQnaHistory] = useState<QnAEntry[]>([]);
   const [linkedAppointment, setLinkedAppointment] = useState<Appointment | null>(null);
@@ -84,6 +87,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         entities, setEntities,
         soap, setSoap,
         birp, setBirp,
+        combinedNote, setCombinedNote,
         labReport, setLabReport,
         qnaHistory, addQnA, clearQnA,
         linkedAppointment, setLinkedAppointment,

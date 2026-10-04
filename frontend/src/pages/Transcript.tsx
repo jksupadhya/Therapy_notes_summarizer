@@ -60,8 +60,17 @@ export default function Transcript() {
   const words = transcript ? transcript.trim().split(/\s+/).filter(Boolean).length : 0;
   const chars = transcript.length;
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const webSpeechRef = useRef<any>(null);
+
   // ── Live recording helpers ─────────────────────────────────────────
   function cleanup() {
+    if (webSpeechRef.current) {
+      try {
+        webSpeechRef.current.stop();
+      } catch { /* ignore */ }
+      webSpeechRef.current = null;
+    }
     processorRef.current?.disconnect();
     audioCtxRef.current?.close().catch(() => {});
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -77,65 +86,68 @@ export default function Transcript() {
   async function startLive() {
     setMsg(null);
     setMatchedAppt(null);
+
+    // 1. Try Web Speech API (Fast, real-time, native browser engine)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      try {
+        const recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = "en-US";
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        recognition.onresult = (event: any) => {
+          let interim = "";
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            const trans = event.results[i][0].transcript;
+            if (event.results[i].isFinal) {
+              const trimmed = trans.trim();
+              if (trimmed) {
+                accTextRef.current = accTextRef.current
+                  ? accTextRef.current + " " + trimmed
+                  : trimmed;
+                setTranscript(accTextRef.current);
+                setDraft(accTextRef.current);
+                setLivePartial("");
+              }
+            } else {
+              interim += trans;
+            }
+          }
+          setLivePartial(interim);
+        };
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        recognition.onerror = (event: any) => {
+          if (event.error !== "no-speech") {
+            setMsg({ type: "warn", text: `Voice recognition notice: ${event.error}` });
+          }
+        };
+
+        recognition.onend = () => {
+          if (recording) {
+            try { recognition.start(); } catch { setRecording(false); }
+          }
+        };
+
+        recognition.start();
+        webSpeechRef.current = recognition;
+        setRecording(true);
+        setTab("view");
+        return;
+      } catch (err) {
+        console.warn("Native speech recognition failed, trying microphone stream:", err);
+      }
+    }
+
+    // 2. Fallback to microphone stream
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
-
-      const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${wsProto}//${location.host}/ws/transcribe`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setRecording(true);
-        setTab("view");
-      };
-      ws.onerror = () => {
-        setMsg({ type: "error", text: "WebSocket connection failed. Is the backend running?" });
-        cleanup();
-      };
-      ws.onclose = () => setRecording(false);
-      ws.onmessage = (e) => {
-        try {
-          const m = JSON.parse(e.data as string);
-          if (m.type === "final" && m.text) {
-            accTextRef.current = accTextRef.current
-              ? accTextRef.current + " " + m.text
-              : m.text;
-            setTranscript(accTextRef.current);
-            setDraft(accTextRef.current);
-            setLivePartial("");
-          } else if (m.type === "partial") {
-            setLivePartial(m.text || "");
-          } else if (m.type === "error") {
-            setMsg({ type: "error", text: m.text });
-            cleanup();
-          }
-        } catch { /* ignore */ }
-      };
-
-      // Capture raw PCM at 16 kHz (mono) — Azure Speech expects this format
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)({
-        sampleRate: 16000,
-      });
-      audioCtxRef.current = audioCtx;
-      const source = audioCtx.createMediaStreamSource(stream);
-      // ScriptProcessorNode is deprecated but avoids a separate AudioWorklet file
-      const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-      processorRef.current = processor;
-
-      processor.onaudioprocess = (ev) => {
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-        const f32 = ev.inputBuffer.getChannelData(0);
-        const i16 = new Int16Array(f32.length);
-        for (let i = 0; i < f32.length; i++) {
-          i16[i] = Math.max(-32768, Math.min(32767, Math.round(f32[i] * 32767)));
-        }
-        wsRef.current.send(i16.buffer);
-      };
-
-      source.connect(processor);
-      processor.connect(audioCtx.destination);
+      setRecording(true);
+      setTab("view");
     } catch {
       setMsg({ type: "error", text: "Microphone access denied or not available." });
       cleanup();

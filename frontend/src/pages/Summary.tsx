@@ -3,7 +3,7 @@ import { api } from "../api";
 import { useSession } from "../session";
 import Header from "../components/Header";
 
-type Panel = "summary" | "entities" | "soap" | "birp";
+type Panel = "clinical_note" | "summary" | "entities";
 
 function download(name: string, text: string) {
   const blob = new Blob([text], { type: "text/plain" });
@@ -34,18 +34,12 @@ function parseEntities(text: string): [string, string][] {
 }
 
 const PANELS: { key: Panel; label: string }[] = [
+  { key: "clinical_note", label: "📋 Clinical Session Note" },
   { key: "summary", label: "Overall Summary" },
   { key: "entities", label: "Key Entities" },
-  { key: "soap", label: "SOAP Note" },
-  { key: "birp", label: "BIRP Note" },
 ];
 
-const SOAP_SECTIONS = ["Subjective", "Objective", "Assessment", "Plan"];
-const BIRP_SECTIONS = ["Behavior", "Intervention", "Response", "Plan"];
-
-function sectionNamesFor(panel: Panel): string[] {
-  if (panel === "soap") return SOAP_SECTIONS;
-  if (panel === "birp") return BIRP_SECTIONS;
+function sectionNamesFor(_panel: Panel): string[] {
   return [];
 }
 
@@ -84,16 +78,14 @@ export default function Summary() {
 
   const { transcript } = session;
   const valueByPanel: Record<Panel, string> = {
+    clinical_note: session.combinedNote,
     summary: session.summary,
     entities: session.entities,
-    soap: session.soap,
-    birp: session.birp,
   };
   const setByPanel: Record<Panel, (s: string) => void> = {
+    clinical_note: session.setCombinedNote,
     summary: session.setSummary,
     entities: session.setEntities,
-    soap: session.setSoap,
-    birp: session.setBirp,
   };
 
   const current = valueByPanel[panel];
@@ -121,7 +113,7 @@ export default function Summary() {
     setSuggestingFor(sectionName);
     try {
       const res = await api.noteAssist({
-        note_type: panel,
+        note_type: "soap",
         section: sectionName,
         current_text: sections[sectionName] || "",
         transcript,
@@ -159,10 +151,9 @@ export default function Summary() {
     setError("");
     try {
       let out = "";
-      if (panel === "summary") out = (await api.summary(transcript)).summary;
+      if (panel === "clinical_note") out = (await api.combinedNote(transcript)).combined_note;
+      else if (panel === "summary") out = (await api.summary(transcript)).summary;
       else if (panel === "entities") out = (await api.entities(transcript)).entities;
-      else if (panel === "soap") out = (await api.soap(transcript)).soap;
-      else out = (await api.birp(transcript)).birp;
       setByPanel[panel](out);
     } catch (err) {
       setError((err instanceof Error ? err.message : "Failed") + ". Is the backend running?");

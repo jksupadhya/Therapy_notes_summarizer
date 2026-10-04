@@ -42,7 +42,6 @@ export interface MedicationEntry {
   context: string;
   notes: string | null;
   source: string;
-  // enriched client-side:
   extractedAt?: string;   // ISO date string
 }
 
@@ -54,6 +53,7 @@ export interface MedicationsResult {
 export interface Appointment {
   id: string;
   patient_name: string;
+  patient_username?: string;
   appointment_date: string;   // YYYY-MM-DD
   appointment_time: string;   // HH:MM
   appointment_type: string;
@@ -66,6 +66,7 @@ export interface Appointment {
 
 export interface AppointmentCreate {
   patient_name: string;
+  patient_username?: string;
   appointment_date: string;
   appointment_time: string;
   appointment_type: string;
@@ -75,11 +76,99 @@ export interface AppointmentCreate {
 
 export interface AppointmentUpdate {
   patient_name?: string;
+  patient_username?: string;
   appointment_date?: string;
   appointment_time?: string;
   appointment_type?: string;
   notes?: string;
   status?: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  username: string;
+  name: string;
+  role: "therapist" | "patient";
+}
+
+export interface PatientCheckin {
+  id: string;
+  username: string;
+  patient_name: string;
+  mood_score: number;
+  sleep_quality: string;
+  stress_level: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface PatientGoal {
+  id: string;
+  username: string;
+  title: string;
+  description: string;
+  due_date: string;
+  status: "pending" | "completed";
+  created_at: string;
+}
+
+export interface PatientMedication {
+  id: string;
+  username: string;
+  medication_name: string;
+  dosage: string;
+  frequency: string;
+  instructions: string;
+  prescribed_by: string;
+  created_at: string;
+}
+
+export interface Prescription {
+  id: string;
+  username: string;
+  patient_name?: string;
+  patient_email?: string;
+  medication_name: string;
+  dosage: string;
+  frequency: string;
+  instructions: string;
+  prescribed_by: string;
+  created_at: string;
+}
+
+export interface PrescriptionCreate {
+  username: string;
+  medication_name: string;
+  dosage?: string;
+  frequency?: string;
+  instructions?: string;
+  prescribed_by?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  sender_username: string;
+  sender_name: string;
+  sender_role: "therapist" | "patient";
+  recipient_username: string;
+  recipient_name: string;
+  patient_username: string;
+  message: string;
+  is_read: number;
+  created_at: string;
+}
+
+export interface ChatThread {
+  patient_username?: string;
+  patient_name?: string;
+  patient_email?: string;
+  doctor_username?: string;
+  doctor_name?: string;
+  doctor_email?: string;
+  last_message: string;
+  last_message_at: string | null;
+  last_sender_name?: string;
+  unread_count: number;
 }
 
 async function postJSON<T>(url: string, body: unknown): Promise<T> {
@@ -101,9 +190,60 @@ async function postJSON<T>(url: string, body: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface PatientSummary {
+  id: string;
+  username: string;
+  name: string;
+  email: string;
+  registered_at: string;
+  latest_checkin?: {
+    mood_score: number;
+    sleep_quality: string;
+    stress_level: string;
+    notes: string;
+    created_at: string;
+  } | null;
+  next_appointment?: {
+    id: string;
+    appointment_date: string;
+    appointment_time: string;
+    appointment_type: string;
+    notes: string;
+    status: string;
+  } | null;
+  goals: {
+    pending: number;
+    completed: number;
+    total: number;
+  };
+  medications: Array<{
+    medication_name: string;
+    dosage: string;
+    frequency: string;
+  }>;
+}
+
 export const api = {
-  login(username: string, password: string) {
-    return postJSON<{ token: string; username: string }>("/api/login", { username, password });
+  login(username: string, password: string, portal?: "admin" | "therapist" | "client" | "patient") {
+    return postJSON<AuthResponse>("/api/login", { username, password, portal });
+  },
+
+  getSecurityLogs() {
+    return fetch("/api/security/audit-logs").then((r) => {
+      if (!r.ok) throw new Error(`Failed to load security logs (${r.status})`);
+      return r.json() as Promise<{ logs: Array<{ id: string; event_type: string; username: string; role: string; details: string; created_at: string }> }>;
+    });
+  },
+
+  getAdminPatients() {
+    return fetch("/api/admin/patients").then((r) => {
+      if (!r.ok) throw new Error(`Failed to load patients (${r.status})`);
+      return r.json() as Promise<{ patients: PatientSummary[] }>;
+    });
+  },
+
+  register(data: { username: string; password: string; name: string; role: "therapist" | "patient"; email?: string }) {
+    return postJSON<AuthResponse>("/api/register", data);
   },
 
   async transcribe(file: File) {
@@ -134,6 +274,9 @@ export const api = {
   birp(transcript: string) {
     return postJSON<{ birp: string }>("/api/birp", { transcript });
   },
+  combinedNote(transcript: string) {
+    return postJSON<{ combined_note: string }>("/api/combined-note", { transcript });
+  },
   labReport(report_text: string) {
     return postJSON<{ lab_report_summary: string }>("/api/lab-report", { report_text });
   },
@@ -142,10 +285,19 @@ export const api = {
   },
 
   // ── Appointment Scheduler ──────────────────────────────────────────
-  listAppointments() {
-    return fetch("/api/appointments").then((r) => {
+  listAppointments(patient_username?: string) {
+    const url = patient_username
+      ? `/api/appointments?patient_username=${encodeURIComponent(patient_username)}`
+      : "/api/appointments";
+    return fetch(url).then((r) => {
       if (!r.ok) throw new Error(`Failed to load appointments (${r.status})`);
       return r.json() as Promise<{ appointments: Appointment[] }>;
+    });
+  },
+  getBookedSlots(date: string) {
+    return fetch(`/api/appointments/booked-slots?date=${encodeURIComponent(date)}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to check booked slots (${r.status})`);
+      return r.json() as Promise<{ date: string; booked_slots: string[] }>;
     });
   },
   createAppointment(data: AppointmentCreate) {
@@ -189,5 +341,118 @@ export const api = {
 
   medications(text: string, source: "transcript" | "lab_report" = "transcript") {
     return postJSON<MedicationsResult>("/api/medications", { text, source });
+  },
+
+  // ── Patient Portal ────────────────────────────────────────────────
+  getPatientAppointments(username: string) {
+    return fetch(`/api/patient/appointments?username=${encodeURIComponent(username)}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load patient appointments (${r.status})`);
+      return r.json() as Promise<{ appointments: Appointment[] }>;
+    });
+  },
+
+  patientRequestAppointment(data: AppointmentCreate) {
+    return postJSON<Appointment>("/api/patient/appointments", data);
+  },
+
+  getPatientCheckins(username: string) {
+    return fetch(`/api/patient/checkins?username=${encodeURIComponent(username)}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load check-ins (${r.status})`);
+      return r.json() as Promise<{ checkins: PatientCheckin[] }>;
+    });
+  },
+
+  submitPatientCheckin(data: {
+    username: string;
+    patient_name: string;
+    mood_score: number;
+    sleep_quality?: string;
+    stress_level?: string;
+    notes?: string;
+  }) {
+    return postJSON<PatientCheckin>("/api/patient/checkins", data);
+  },
+
+  getPatientGoals(username: string) {
+    return fetch(`/api/patient/goals?username=${encodeURIComponent(username)}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load care goals (${r.status})`);
+      return r.json() as Promise<{ goals: PatientGoal[] }>;
+    });
+  },
+
+  togglePatientGoal(goalId: string, username: string) {
+    return postJSON<PatientGoal>(`/api/patient/goals/${goalId}/toggle?username=${encodeURIComponent(username)}`, {});
+  },
+
+  getPatientMedications(username: string) {
+    return fetch(`/api/patient/medications?username=${encodeURIComponent(username)}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load patient medications (${r.status})`);
+      return r.json() as Promise<{ medications: PatientMedication[] }>;
+    });
+  },
+
+  getTherapistCheckins() {
+    return fetch("/api/therapist/checkins").then((r) => {
+      if (!r.ok) throw new Error(`Failed to load patient check-ins (${r.status})`);
+      return r.json() as Promise<{ checkins: PatientCheckin[] }>;
+    });
+  },
+
+  getPrescriptions(username?: string) {
+    const q = username ? `?username=${encodeURIComponent(username)}` : "";
+    return fetch(`/api/prescriptions${q}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load prescriptions (${r.status})`);
+      return r.json() as Promise<{ prescriptions: Prescription[] }>;
+    });
+  },
+
+  createPrescription(data: PrescriptionCreate) {
+    return postJSON<Prescription>("/api/prescriptions", data);
+  },
+
+  deletePrescription(medId: string) {
+    return fetch(`/api/prescriptions/${encodeURIComponent(medId)}`, { method: "DELETE" }).then((r) => {
+      if (!r.ok) throw new Error(`Failed to delete prescription (${r.status})`);
+      return r.json() as Promise<{ deleted: string }>;
+    });
+  },
+
+  getChatThreads(role?: string, username?: string) {
+    const params = new URLSearchParams();
+    if (role) params.set("role", role);
+    if (username) params.set("username", username);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return fetch(`/api/chat/threads${qs}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load conversation threads (${r.status})`);
+      return r.json() as Promise<{ threads: ChatThread[] }>;
+    });
+  },
+
+  getChatMessages(patientUsername: string, doctorUsername?: string) {
+    const params = new URLSearchParams({ patient_username: patientUsername });
+    if (doctorUsername) params.set("doctor_username", doctorUsername);
+    return fetch(`/api/chat/messages?${params.toString()}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load messages (${r.status})`);
+      return r.json() as Promise<{ messages: ChatMessage[] }>;
+    });
+  },
+
+  sendChatMessage(data: {
+    sender_username: string;
+    sender_name: string;
+    sender_role: "therapist" | "patient";
+    recipient_username: string;
+    recipient_name: string;
+    patient_username: string;
+    message: string;
+  }) {
+    return postJSON<ChatMessage>("/api/chat/messages", data);
+  },
+
+  markChatRead(patientUsername: string, readerRole: "therapist" | "patient") {
+    return postJSON<{ marked_read: number }>("/api/chat/read", {
+      patient_username: patientUsername,
+      reader_role: readerRole,
+    });
   },
 };
