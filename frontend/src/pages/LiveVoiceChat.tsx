@@ -2,7 +2,9 @@ import { useState, useEffect, useRef } from "react";
 import { useSession } from "../session";
 import { api } from "../api";
 import Header from "../components/Header";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useAuth } from "../auth";
+import type { PatientSummary, Prescription } from "../api";
 
 interface ChatMessage {
   id: string;
@@ -100,18 +102,30 @@ const CLINICAL_PHONETIC_CORRECTIONS: [RegExp, string][] = [
   [/\b(b p|blood presure|bloodpresure)\b/gi, "blood pressure"],
   [/\b(o two sat|o2 saturation|oxygen sat|oxygen saturation)\b/gi, "O2 saturation"],
   [/\b(vitals signs|vital sign)\b/gi, "vitals"],
-  [/\b(p r n|as needed)\b/gi, "PRN (as needed)"],
-  [/\b(b i d|twice daily|twice a day)\b/gi, "BID (twice daily)"],
-  [/\b(t i d|three times daily|three times a day)\b/gi, "TID (3x daily)"],
-  [/\b(q d|once daily|once a day)\b/gi, "QD (daily)"],
-  [/\b(h s|at bed time|at bedtime)\b/gi, "HS (at bedtime)"],
+  [/(?:\bPRN\s*\(\s*as needed\s*\)|\b(p\s*r\s*n|as needed)\b)/gi, "PRN (as needed)"],
+  [/(?:\bBID\s*\(\s*twice daily\s*\)|\b(b\s*i\s*d|twice daily|twice a day)\b)/gi, "BID (twice daily)"],
+  [/(?:\bTID\s*\(\s*3x daily\s*\)|\b(t\s*i\s*d|three times daily|three times a day)\b)/gi, "TID (3x daily)"],
+  [/(?:\bQD\s*\(\s*daily\s*\)|\b(q\s*d|once daily|once a day)\b)/gi, "QD (daily)"],
+  [/(?:\bHS\s*\(\s*at bedtime\s*\)|\b(h\s*s|at bed time|at bedtime)\b)/gi, "HS (at bedtime)"],
 ];
 
 function correctClinicalPhonetics(text: string): string {
   let cleaned = text;
+
+  // 1. Collapse any existing redundant or recursive PRN/BID/TID tags from interim events
+  cleaned = cleaned.replace(/\(?\s*PRN\s*\(\s*(?:as needed|PRN|\(|\)|\s*)+\s*\)?/gi, "PRN (as needed)");
+  cleaned = cleaned.replace(/(?:PRN\s*\(\s*as needed\s*\)\s*)+/gi, "PRN (as needed) ");
+  cleaned = cleaned.replace(/(?:BID\s*\(\s*twice daily\s*\)\s*)+/gi, "BID (twice daily) ");
+  cleaned = cleaned.replace(/(?:TID\s*\(\s*3x daily\s*\)\s*)+/gi, "TID (3x daily) ");
+  cleaned = cleaned.replace(/(?:QD\s*\(\s*daily\s*\)\s*)+/gi, "QD (daily) ");
+  cleaned = cleaned.replace(/(?:HS\s*\(\s*at bedtime\s*\)\s*)+/gi, "HS (at bedtime) ");
+
   for (const [pattern, replacement] of CLINICAL_PHONETIC_CORRECTIONS) {
     cleaned = cleaned.replace(pattern, replacement);
   }
+
+  // 2. Normalize punctuation and spaces
+  cleaned = cleaned.replace(/\s{2,}/g, " ").replace(/\s+\./g, ".").trim();
   return cleaned;
 }
 
@@ -124,8 +138,55 @@ const ACCENT_OPTIONS = [
 ];
 
 export default function LiveVoiceChat() {
-  const { transcript, setTranscript, setTranscriptId } = useSession();
+  const { transcript, setTranscript, setTranscriptId, file } = useSession();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { name: docName } = useAuth();
+
+  const [patients, setPatients] = useState<PatientSummary[]>([]);
+  const [selectedPatient, setSelectedPatient] = useState<string>("");
+  const selectedPatientRef = useRef<string>("");
+  const patientsRef = useRef<PatientSummary[]>([]);
+  const [, setAutoAssignedMeds] = useState<Prescription[]>([]);
+  const [autoAssignNotice, setAutoAssignNotice] = useState<string | null>(null);
+
+  // Load patients list for auto-prescription assignment
+  useEffect(() => {
+    api.getAdminPatients().then((res) => {
+      const list = res.patients || [];
+      setPatients(list);
+      patientsRef.current = list;
+      const pParam = searchParams.get("patient");
+      if (pParam) {
+        setSelectedPatient(pParam);
+        selectedPatientRef.current = pParam;
+      } else if (list.length > 0) {
+        setSelectedPatient(list[0].username);
+        selectedPatientRef.current = list[0].username;
+      }
+    }).catch((e) => console.warn("Failed to load patients for consultation", e));
+  }, []);
+
+  // Real-time automatic medication prescription engine
+  const triggerAutoPrescription = async (msgs: ChatMessage[]) => {
+    const patientUser = selectedPatientRef.current;
+    if (!patientUser) return;
+    const fullText = msgs.map((m) => `${m.speaker}: ${m.text}`).join("\n");
+    if (!fullText.trim()) return;
+
+    try {
+      const res = await api.autoAssignPrescriptions(fullText, patientUser, docName || "Dr. Alex Admin");
+      if (res.count > 0) {
+        setAutoAssignedMeds((prev) => [...res.assigned, ...prev]);
+        const medNames = res.assigned.map((m: Prescription) => m.medication_name).join(", ");
+        const patObj = patientsRef.current.find((p) => p.username === patientUser);
+        const patDisplayName = patObj?.name || patientUser;
+        setAutoAssignNotice(`💊 Auto-Prescribed & Assigned to ${patDisplayName}: ${medNames}`);
+      }
+    } catch (e) {
+      console.warn("Auto-prescription check failed", e);
+    }
+  };
 
   const [speaker, setSpeaker] = useState<"Doctor" | "Patient">("Doctor");
   const [voiceLang, setVoiceLang] = useState<string>("en-IN");
@@ -144,6 +205,66 @@ export default function LiveVoiceChat() {
   // Note Generation State
   const [generatingNote, setGeneratingNote] = useState(false);
   const [generatedNote, setGeneratedNote] = useState<string | null>(null);
+
+  // Transcribe session file uploaded from the sidebar
+  const handleTranscribeSessionFile = async () => {
+    if (!file) return;
+    setUploadingAudio(true);
+    setErrorMsg(null);
+    try {
+      let rawText = "";
+      if (file.name.toLowerCase().endsWith(".txt")) {
+        rawText = await file.text();
+      } else {
+        const res = await api.transcribe(file);
+        rawText = res.transcript || "";
+        if (res.transcript_id) setTranscriptId(res.transcript_id);
+      }
+      if (!rawText.trim()) {
+        setErrorMsg("No spoken dialogue detected in the audio file.");
+        return;
+      }
+      const lines = rawText.split("\n").filter((l: string) => l.trim().length > 0);
+      const newMsgs: ChatMessage[] = [];
+      lines.forEach((line: string, idx: number) => {
+        const match = line.match(/^(Doctor|Patient|Therapist|Clinician):\s*(.*)$/i);
+        if (match) {
+          const spk = /patient/i.test(match[1]) ? "Patient" : "Doctor";
+          newMsgs.push({
+            id: `audio-${Date.now()}-${idx}`,
+            speaker: spk,
+            text: correctClinicalPhonetics(match[2].trim()),
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          });
+        } else {
+          newMsgs.push({
+            id: `audio-${Date.now()}-${idx}`,
+            speaker: idx % 2 === 0 ? "Doctor" : "Patient",
+            text: correctClinicalPhonetics(line.trim()),
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          });
+        }
+      });
+      setMessages(newMsgs);
+      syncToSession(newMsgs);
+
+      // Automatically generate note from the newly transcribed audio
+      setGeneratingNote(true);
+      try {
+        const fullTranscript = newMsgs.map((m) => `${m.speaker}: ${m.text}`).join("\n");
+        const noteRes = await api.combinedNote(fullTranscript);
+        setGeneratedNote(noteRes.combined_note);
+      } catch {
+        /* optional */
+      } finally {
+        setGeneratingNote(false);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to transcribe audio file with Faster-Whisper");
+    } finally {
+      setUploadingAudio(false);
+    }
+  };
 
   // Speech Recognition Reference
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -269,6 +390,7 @@ export default function LiveVoiceChat() {
               setMessages((prev) => {
                 const updated = [...prev, newMsg];
                 syncToSession(updated);
+                triggerAutoPrescription(updated);
                 return updated;
               });
             }
@@ -338,6 +460,7 @@ export default function LiveVoiceChat() {
     setMessages(updated);
     syncToSession(updated);
     setManualInput("");
+    triggerAutoPrescription(updated);
   };
 
   // Inline Message Editing
@@ -440,6 +563,7 @@ export default function LiveVoiceChat() {
         /* optional */
       }
 
+      triggerAutoPrescription(messages);
       const res = await api.combinedNote(fullTranscript);
       setGeneratedNote(res.combined_note);
     } catch (err) {
@@ -591,6 +715,57 @@ export default function LiveVoiceChat() {
               ))}
             </select>
           </div>
+
+          {/* Patient in Consultation Selector */}
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <span style={{ fontWeight: 600, fontSize: "0.88rem", color: "var(--text)" }}>
+              👤 Patient:
+            </span>
+            <select
+              value={selectedPatient}
+              onChange={(e) => {
+                setSelectedPatient(e.target.value);
+                selectedPatientRef.current = e.target.value;
+                if (messages.length > 0) {
+                  triggerAutoPrescription(messages);
+                }
+              }}
+              style={{
+                padding: "0.35rem 0.65rem",
+                borderRadius: "var(--radius-sm, 6px)",
+                border: "1px solid var(--primary)",
+                background: "#f0f9ff",
+                color: "#0369a1",
+                fontSize: "0.88rem",
+                fontWeight: 600,
+                cursor: "pointer",
+                minWidth: "190px",
+              }}
+              title="Select which patient this voice consultation is for. Any medication spoken (e.g. Dolo 650, Vomikind-MD) will be automatically assigned directly to this patient in MongoDB!"
+            >
+              <option value="">-- Select Patient --</option>
+              {patients.map((p) => (
+                <option key={p.username} value={p.username}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            {selectedPatient && (
+              <span
+                className="pill pill-ok"
+                style={{
+                  fontSize: "0.72rem",
+                  padding: "0.15rem 0.5rem",
+                  background: "#dcfce7",
+                  color: "#166534",
+                  fontWeight: 600,
+                }}
+                title="Tablets spoken by doctor are automatically prescribed to this patient"
+              >
+                ⚡ Auto-Prescribe Active
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Right Section: Live Voice Mic, Whisper Upload, Accuracy Tips, & Note Generation */}
@@ -659,6 +834,30 @@ export default function LiveVoiceChat() {
 
           {messages.length > 0 && (
             <button
+              className="btn btn-secondary"
+              style={{
+                fontSize: "0.85rem",
+                padding: "0.45rem 0.75rem",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.4rem",
+                borderColor: "#0284c7",
+                color: "#0369a1",
+                fontWeight: 600,
+              }}
+              onClick={() => {
+                const fullTranscript = messages.map((m) => `${m.speaker}: ${m.text}`).join("\n");
+                setTranscript(fullTranscript);
+                navigate("/medications?tab=extracted");
+              }}
+              title="Extract medications (Dolo 650, Vomikind-MD, etc.) from this voice session and assign to patient prescriptions"
+            >
+              💊 Extract & Prescribe Meds →
+            </button>
+          )}
+
+          {messages.length > 0 && (
+            <button
               className="btn btn-accent"
               onClick={handleClearChat}
               style={{ fontSize: "0.85rem", padding: "0.45rem 0.75rem" }}
@@ -668,6 +867,95 @@ export default function LiveVoiceChat() {
           )}
         </div>
       </div>
+
+      {/* Session File Uploaded Banner */}
+      {file && (
+        <div
+          className="alert alert-info"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "0.75rem",
+            marginBottom: "1.25rem",
+            padding: "0.85rem 1.25rem",
+            background: "linear-gradient(135deg, rgba(2, 132, 199, 0.1) 0%, rgba(13, 148, 136, 0.1) 100%)",
+            border: "1px solid rgba(13, 148, 136, 0.35)",
+            borderRadius: "var(--radius, 8px)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+            <span style={{ fontSize: "1.4rem" }}>🎵</span>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>
+                Session Audio File Uploaded: <span style={{ fontFamily: "monospace", color: "var(--primary)" }}>{file.name}</span>
+              </div>
+              <span className="muted" style={{ fontSize: "0.82rem" }}>
+                Size: {(file.size / (1024 * 1024)).toFixed(1)} MB • Run this audio through Faster-Whisper to transcribe into dialogue and generate Clinical Notes.
+              </span>
+            </div>
+          </div>
+          <button
+            className="btn btn-primary"
+            onClick={handleTranscribeSessionFile}
+            disabled={uploadingAudio || generatingNote}
+            style={{
+              background: "linear-gradient(135deg, #0284c7 0%, #0d9488 100%)",
+              color: "#fff",
+              fontWeight: 600,
+              padding: "0.5rem 1.1rem",
+              fontSize: "0.88rem",
+              boxShadow: "0 2px 6px rgba(13, 148, 136, 0.3)",
+            }}
+          >
+            {uploadingAudio ? (
+              <>
+                <span className="spinner" /> Transcribing with Whisper...
+              </>
+            ) : generatingNote ? (
+              <>
+                <span className="spinner" /> Generating Notes...
+              </>
+            ) : (
+              "⚡ Transcribe & Generate Clinical Note"
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Live Auto-Prescription Success Alert */}
+      {autoAssignNotice && (
+        <div
+          className="alert alert-success"
+          style={{
+            marginBottom: "1rem",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "0.75rem 1.25rem",
+            borderRadius: "8px",
+            fontSize: "0.92rem",
+            fontWeight: 600,
+            background: "#ecfdf5",
+            border: "1px solid #6ee7b7",
+            color: "#065f46",
+            boxShadow: "0 2px 6px rgba(16, 185, 129, 0.15)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+            <span style={{ fontSize: "1.2rem" }}>✅</span>
+            <span>{autoAssignNotice}</span>
+          </div>
+          <button
+            className="btn btn-secondary btn-sm"
+            style={{ padding: "0.3rem 0.75rem", fontSize: "0.8rem", fontWeight: 600 }}
+            onClick={() => navigate(`/medications?patient=${selectedPatient}`)}
+          >
+            Open Prescriptions Registry →
+          </button>
+        </div>
+      )}
 
       {/* Main Grid: Chat Feed on Left (or full), Generated Note on Right if active */}
       <div style={{ display: "grid", gridTemplateColumns: generatedNote ? "1.1fr 0.9fr" : "1fr", gap: "1.25rem" }}>

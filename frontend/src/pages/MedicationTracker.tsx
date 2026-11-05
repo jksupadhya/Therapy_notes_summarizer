@@ -100,6 +100,16 @@ const COMMON_PSYCH_MEDS = [
   { name: "Vomikind-MD 4 (Ondansetron)", dosage: "4 mg", freq: "Dissolve on tongue as needed", instr: "Take for acute nausea." },
 ];
 
+const QUICK_DOSAGES = ["10 mg", "20 mg", "25 mg", "50 mg", "100 mg", "150 mg", "650 mg", "1 tablet", "2 tablets"];
+const QUICK_FREQUENCIES = [
+  "Once daily in morning",
+  "At bedtime (night)",
+  "Twice daily (morning & night)",
+  "Three times daily with meals",
+  "After lunch",
+  "As needed (PRN)",
+];
+
 export default function MedicationTracker() {
   const { name: docName } = useAuth();
   const [searchParams] = useSearchParams();
@@ -152,11 +162,25 @@ export default function MedicationTracker() {
       } else if (patRes.patients?.length > 0) {
         setFormPatient(patRes.patients[0].username);
       }
+
+      const tabParam = searchParams.get("tab");
+      if (tabParam === "extracted") {
+        setViewTab("extracted");
+      }
     } catch (e) {
       console.error("Failed to load prescription data", e);
     } finally {
       setLoadingPrescriptions(false);
     }
+  }
+
+  function openAssignModalForExtracted(med: MedicationEntry) {
+    setFormMedName(med.name);
+    setFormDosage(med.dosage || "As directed");
+    setFormFrequency(med.frequency || "Once daily");
+    setFormInstructions(med.context ? `From session dialogue: ${med.context.slice(0, 140)}` : "Take as clinically directed.");
+    setShowAssignModal(true);
+    setViewTab("prescriptions");
   }
 
   useEffect(() => {
@@ -199,6 +223,52 @@ export default function MedicationTracker() {
       setMsg({ type: "info", text: "Prescription discontinued and removed." });
     } catch (err) {
       alert("Failed to delete prescription: " + (err instanceof Error ? err.message : String(err)));
+    }
+  }
+
+  // Editing Prescription State & Handlers
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDosage, setEditDosage] = useState<string>("");
+  const [editFrequency, setEditFrequency] = useState<string>("");
+  const [editInstructions, setEditInstructions] = useState<string>("");
+  const [updatingPrescription, setUpdatingPrescription] = useState(false);
+
+  function startEditingPrescription(p: Prescription) {
+    setEditingId(p.id);
+    setEditDosage(p.dosage || "");
+    setEditFrequency(p.frequency || "");
+    setEditInstructions(p.instructions || "");
+  }
+
+  function cancelEditingPrescription() {
+    setEditingId(null);
+    setEditDosage("");
+    setEditFrequency("");
+    setEditInstructions("");
+  }
+
+  async function handleSavePrescription(id: string) {
+    if (!editDosage.trim() || !editFrequency.trim()) {
+      alert("Please provide both dosage and time to consume / frequency.");
+      return;
+    }
+    setUpdatingPrescription(true);
+    try {
+      const updated = await api.updatePrescription(id, {
+        dosage: editDosage.trim(),
+        frequency: editFrequency.trim(),
+        instructions: editInstructions.trim(),
+      });
+      setPrescriptions((prev) => prev.map((p) => (p.id === id ? { ...p, ...updated } : p)));
+      setEditingId(null);
+      setMsg({
+        type: "info",
+        text: `Updated prescription for ${updated.medication_name}: ${updated.dosage} (${updated.frequency})`,
+      });
+    } catch (err) {
+      alert("Failed to update prescription: " + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setUpdatingPrescription(false);
     }
   }
 
@@ -586,25 +656,157 @@ export default function MedicationTracker() {
                       {p.medication_name}
                     </h4>
 
-                    <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
-                      <span className="pill pill-ok">
-                        Dosage: {p.dosage}
-                      </span>
-                      <span className="pill" style={{ background: "#fef3c7", color: "#92400e" }}>
-                        {p.frequency}
-                      </span>
-                    </div>
+                    {editingId === p.id ? (
+                      /* Inline Editor for Dosage & Time to Consume */
+                      <div
+                        style={{
+                          background: "#f0fdf4",
+                          border: "1px solid #86efac",
+                          borderRadius: "8px",
+                          padding: "0.85rem 1rem",
+                          marginBottom: "0.75rem",
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, fontSize: "0.82rem", color: "#166534", marginBottom: "0.6rem", display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                          ✏️ Edit Dosage & Time to Consume
+                        </div>
 
-                    <div style={{ fontSize: "0.85rem", color: "var(--text)", marginBottom: "0.75rem", lineHeight: "1.4" }}>
-                      <strong>Instructions:</strong> {p.instructions || "Take as clinically directed."}
-                    </div>
+                        {/* Dosage Field */}
+                        <div style={{ marginBottom: "0.65rem" }}>
+                          <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 600, color: "#374151", marginBottom: "0.2rem" }}>
+                            Dosage:
+                          </label>
+                          <input
+                            type="text"
+                            value={editDosage}
+                            onChange={(e) => setEditDosage(e.target.value)}
+                            placeholder="e.g. 50 mg, 20 mg"
+                            style={{ width: "100%", padding: "0.35rem 0.55rem", fontSize: "0.85rem", borderRadius: "4px", border: "1px solid #cbd5e1" }}
+                          />
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", marginTop: "0.3rem" }}>
+                            {QUICK_DOSAGES.map((d) => (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => setEditDosage(d)}
+                                style={{
+                                  background: editDosage === d ? "#dcfce7" : "#ffffff",
+                                  border: `1px solid ${editDosage === d ? "#22c55e" : "#cbd5e1"}`,
+                                  borderRadius: "999px",
+                                  padding: "0.12rem 0.45rem",
+                                  fontSize: "0.7rem",
+                                  cursor: "pointer",
+                                  color: editDosage === d ? "#15803d" : "#334155",
+                                }}
+                              >
+                                {d}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
 
-                    <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
-                      Prescribed by: <strong>{p.prescribed_by || "Clinical Staff"}</strong>
-                    </div>
+                        {/* Time to Consume / Frequency Field */}
+                        <div style={{ marginBottom: "0.65rem" }}>
+                          <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 600, color: "#374151", marginBottom: "0.2rem" }}>
+                            Time to Consume / Frequency:
+                          </label>
+                          <input
+                            type="text"
+                            value={editFrequency}
+                            onChange={(e) => setEditFrequency(e.target.value)}
+                            placeholder="e.g. Once daily in morning, At bedtime"
+                            style={{ width: "100%", padding: "0.35rem 0.55rem", fontSize: "0.85rem", borderRadius: "4px", border: "1px solid #cbd5e1" }}
+                          />
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", marginTop: "0.3rem" }}>
+                            {QUICK_FREQUENCIES.map((f) => (
+                              <button
+                                key={f}
+                                type="button"
+                                onClick={() => setEditFrequency(f)}
+                                style={{
+                                  background: editFrequency === f ? "#fef3c7" : "#ffffff",
+                                  border: `1px solid ${editFrequency === f ? "#f59e0b" : "#cbd5e1"}`,
+                                  borderRadius: "999px",
+                                  padding: "0.12rem 0.45rem",
+                                  fontSize: "0.7rem",
+                                  cursor: "pointer",
+                                  color: editFrequency === f ? "#92400e" : "#334155",
+                                }}
+                              >
+                                {f}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Instructions Field */}
+                        <div style={{ marginBottom: "0.65rem" }}>
+                          <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 600, color: "#374151", marginBottom: "0.2rem" }}>
+                            Instructions / Special Notes:
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={editInstructions}
+                            onChange={(e) => setEditInstructions(e.target.value)}
+                            placeholder="e.g. Take with food. Do not skip doses."
+                            style={{ width: "100%", padding: "0.35rem 0.55rem", fontSize: "0.85rem", borderRadius: "4px", border: "1px solid #cbd5e1" }}
+                          />
+                        </div>
+
+                        {/* Save / Cancel buttons */}
+                        <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={cancelEditingPrescription}
+                            disabled={updatingPrescription}
+                          >
+                            ✕ Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => handleSavePrescription(p.id)}
+                            disabled={updatingPrescription}
+                            style={{ background: "#16a34a", borderColor: "#16a34a" }}
+                          >
+                            {updatingPrescription ? "Saving..." : "💾 Save Changes"}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+                          <span
+                            className="pill pill-ok"
+                            onClick={() => startEditingPrescription(p)}
+                            style={{ cursor: "pointer" }}
+                            title="Click to edit dosage"
+                          >
+                            Dosage: {p.dosage} ✏️
+                          </span>
+                          <span
+                            className="pill"
+                            onClick={() => startEditingPrescription(p)}
+                            style={{ background: "#fef3c7", color: "#92400e", cursor: "pointer" }}
+                            title="Click to edit time to consume"
+                          >
+                            🕒 {p.frequency} ✏️
+                          </span>
+                        </div>
+
+                        <div style={{ fontSize: "0.85rem", color: "var(--text)", marginBottom: "0.75rem", lineHeight: "1.4" }}>
+                          <strong>Instructions:</strong> {p.instructions || "Take as clinically directed."}
+                        </div>
+
+                        <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+                          Prescribed by: <strong>{p.prescribed_by || "Clinical Staff"}</strong>
+                        </div>
+                      </>
+                    )}
                   </div>
 
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "1rem", paddingTop: "0.75rem", borderTop: "1px solid var(--border)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "1rem", paddingTop: "0.75rem", borderTop: "1px solid var(--border)", gap: "0.5rem", flexWrap: "wrap" }}>
                     <button
                       className="btn btn-secondary btn-sm"
                       onClick={() => navigate(`/messages?patient=${p.username}`)}
@@ -612,13 +814,24 @@ export default function MedicationTracker() {
                     >
                       💬 Chat with Patient
                     </button>
-                    <button
-                      className="btn btn-danger btn-sm"
-                      onClick={() => handleDeletePrescription(p.id)}
-                      title="Discontinue this medication"
-                    >
-                      🗑️ Discontinue
-                    </button>
+                    <div style={{ display: "flex", gap: "0.4rem" }}>
+                      {editingId !== p.id && (
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => startEditingPrescription(p)}
+                          title="Edit dosage, frequency, or instructions"
+                        >
+                          ✏️ Edit
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-danger btn-sm"
+                        onClick={() => handleDeletePrescription(p.id)}
+                        title="Discontinue this medication"
+                      >
+                        🗑️ Discontinue
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -784,7 +997,19 @@ export default function MedicationTracker() {
                               )}
                             </div>
                           </div>
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openAssignModalForExtracted(med);
+                              }}
+                              title="Assign this extracted medication as an official prescription for a patient"
+                              style={{ fontSize: "0.78rem", padding: "0.22rem 0.6rem", display: "inline-flex", alignItems: "center", gap: "0.3rem" }}
+                            >
+                              ➕ Prescribe to Patient
+                            </button>
                             <StatusBadge status={med.status} />
                             <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
                               {isExpanded ? "▲" : "▼"}

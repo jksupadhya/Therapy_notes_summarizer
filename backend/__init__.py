@@ -40,3 +40,44 @@ except Exception:
     import logging
 
     logging.getLogger(__name__).exception("Failed to register API routes")
+
+# Serve React static frontend in production (when frontend/dist exists)
+from pathlib import Path
+from fastapi import HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
+
+if FRONTEND_DIST.exists():
+    assets_dir = FRONTEND_DIST / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    samples_dir = FRONTEND_DIST / "samples"
+    if samples_dir.exists():
+        app.mount("/samples", StaticFiles(directory=str(samples_dir)), name="samples")
+
+    @app.get("/", include_in_schema=False)
+    async def serve_index():
+        index_file = FRONTEND_DIST / "index.html"
+        if index_file.is_file():
+            return FileResponse(str(index_file))
+        return {"message": "Therapy Notes Summarizer API is running", "docs": "/docs"}
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        # Pass through /api, /docs, /openapi.json so API 404s stay clean JSON
+        if full_path.startswith("api") or full_path.startswith("docs") or full_path.startswith("openapi.json"):
+            raise HTTPException(status_code=404, detail="API route not found")
+
+        target_file = FRONTEND_DIST / full_path
+        if full_path and target_file.is_file():
+            return FileResponse(str(target_file))
+
+        index_file = FRONTEND_DIST / "index.html"
+        if index_file.is_file():
+            return FileResponse(str(index_file))
+
+        raise HTTPException(status_code=404, detail="Frontend file not found")

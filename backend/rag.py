@@ -56,22 +56,27 @@ if not log.handlers:
     log.addHandler(fh)
 log.setLevel(os.getenv("RAG_LOG_LEVEL", "INFO"))
 
-# ChromaDB settings for persistent storage
-chroma_settings = Settings(
-    chroma_db_impl="duckdb+parquet",
-    persist_directory=CHROMADB_PATH,
-    anonymized_telemetry=False,
-)
-# Try standard construction (older chromadb API)
-try:
-    chroma_client = chromadb.Client(chroma_settings)
-except Exception:
-    # Try newer/alternative constructor signature
+# ChromaDB client with persistent storage
+chroma_client = None
+if chromadb is not None:
     try:
-        chroma_client = chromadb.Client()
-    except Exception as e:
-        print(f"Warning: Failed to initialize ChromaDB: {e}")
-        chroma_client = None
+        if hasattr(chromadb, "PersistentClient"):
+            chroma_client = chromadb.PersistentClient(path=CHROMADB_PATH)
+        else:
+            chroma_settings = Settings(
+                chroma_db_impl="duckdb+parquet",
+                persist_directory=CHROMADB_PATH,
+                anonymized_telemetry=False,
+            )
+            chroma_client = chromadb.Client(chroma_settings)
+    except Exception:
+        try:
+            chroma_client = chromadb.Client()
+        except Exception:
+            chroma_client = None
+
+if chroma_client is None:
+    # Provide a lightweight in-memory fallback so ingestion and queries still work
 
         # Provide a lightweight in-memory fallback so ingestion and queries still work
         class InMemoryCollection:

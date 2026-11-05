@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: therapy-notes-summarizer
+    env: docker
+    dockerfilePath: Dockerfile
+    plan: standard
+    healthCheckPath: /api/transactions
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: RELOAD
+        value: "false"

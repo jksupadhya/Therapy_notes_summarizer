@@ -142,7 +142,7 @@ export default function DoctorMessages() {
         className="card"
         style={{
           display: "grid",
-          gridTemplateColumns: "320px 1fr",
+          gridTemplateColumns: "320px minmax(0, 1fr)",
           height: "calc(100vh - 190px)",
           minHeight: "600px",
           padding: 0,
@@ -157,6 +157,8 @@ export default function DoctorMessages() {
             display: "flex",
             flexDirection: "column",
             background: "#f8fafc",
+            minWidth: 0,
+            overflow: "hidden",
           }}
         >
           <div style={{ padding: "0.85rem 1rem", borderBottom: "1px solid var(--border)" }}>
@@ -246,7 +248,7 @@ export default function DoctorMessages() {
         </div>
 
         {/* Right Column: Active Conversation */}
-        <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "#ffffff" }}>
+        <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "#ffffff", minWidth: 0, overflow: "hidden" }}>
           {selectedPatient && activeThread ? (
             <>
               {/* Conversation Top Header */}
@@ -308,7 +310,8 @@ export default function DoctorMessages() {
                 style={{
                   flex: 1,
                   overflowY: "auto",
-                  padding: "1.25rem",
+                  overflowX: "hidden",
+                  padding: "1.25rem 1.75rem",
                   display: "flex",
                   flexDirection: "column",
                   gap: "0.85rem",
@@ -348,6 +351,8 @@ export default function DoctorMessages() {
                           display: "flex",
                           flexDirection: "column",
                           alignItems: isDoctor ? "flex-end" : "flex-start",
+                          width: "100%",
+                          boxSizing: "border-box",
                         }}
                       >
                         <div
@@ -363,7 +368,7 @@ export default function DoctorMessages() {
                         </div>
                         <div
                           style={{
-                            maxWidth: "75%",
+                            maxWidth: "70%",
                             padding: "0.75rem 1rem",
                             borderRadius: isDoctor ? "14px 14px 2px 14px" : "14px 14px 14px 2px",
                             background: isDoctor ? "var(--primary, #0284c7)" : "#ffffff",
@@ -373,6 +378,7 @@ export default function DoctorMessages() {
                             fontSize: "0.9rem",
                             lineHeight: "1.45",
                             wordBreak: "break-word",
+                            overflowWrap: "anywhere",
                           }}
                         >
                           {m.message}

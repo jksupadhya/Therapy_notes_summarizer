@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 import { useSession } from "../session";
-import { api, type PatientSummary } from "../api";
+import { api, type PatientSummary, type ChatThread, type ChatMessage } from "../api";
 import Header from "../components/Header";
 
 function Metric({ label, value }: { label: string; value: string | number }) {
@@ -19,8 +19,16 @@ const MOOD_EMOJIS: Record<number, string> = {
   6: "😊", 7: "😄", 8: "🌟", 9: "🔥", 10: "✨"
 };
 
+const QUICK_CHAT_PROMPTS = [
+  "How are you feeling today?",
+  "Please remember to take your medication as scheduled.",
+  "Looking forward to our upcoming therapy session.",
+  "Did you have a chance to complete your therapy homework?",
+  "Please let me know if you experience any side effects.",
+];
+
 export default function Dashboard() {
-  const { username } = useAuth();
+  const { username, name: doctorName } = useAuth();
   const { file, transcript, summary, entities, soap, birp, riskFlags, medications } = useSession();
   const navigate = useNavigate();
 
@@ -29,6 +37,15 @@ export default function Dashboard() {
   const [loadingPatients, setLoadingPatients] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedPatient, setSelectedPatient] = useState<PatientSummary | null>(null);
+
+  // Dedicated Doctor-Patient Chat Section State
+  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
+  const [activeChatUser, setActiveChatUser] = useState<string>("");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState<string>("");
+  const [sendingChat, setSendingChat] = useState<boolean>(false);
+  const [loadingChat, setLoadingChat] = useState<boolean>(false);
+  const chatContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     async function loadPatients() {
@@ -44,6 +61,105 @@ export default function Dashboard() {
     }
     loadPatients();
   }, []);
+
+  async function loadChatThreads(silent = false) {
+    try {
+      const res = await api.getChatThreads("therapist", username);
+      setChatThreads(res.threads || []);
+      if (!silent) {
+        setActiveChatUser((prev) => {
+          if (prev) return prev;
+          if (res.threads && res.threads.length > 0 && res.threads[0].patient_username) {
+            return res.threads[0].patient_username;
+          }
+          return "";
+        });
+      }
+    } catch (e) {
+      console.error("Failed to load chat threads", e);
+    }
+  }
+
+  async function loadChatMessages(patientUser: string) {
+    if (!patientUser) return;
+    try {
+      const res = await api.getChatMessages(patientUser);
+      setChatMessages(res.messages || []);
+      api.markChatRead(patientUser, "therapist").catch(() => {});
+    } catch (e) {
+      console.error("Failed to load dashboard chat messages", e);
+    }
+  }
+
+  useEffect(() => {
+    loadChatThreads();
+  }, []);
+
+  useEffect(() => {
+    if (activeChatUser) {
+      setLoadingChat(true);
+      loadChatMessages(activeChatUser).finally(() => setLoadingChat(false));
+    }
+  }, [activeChatUser]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (activeChatUser) {
+        loadChatMessages(activeChatUser);
+      }
+      loadChatThreads(true);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [activeChatUser]);
+
+  useEffect(() => {
+    if (chatContainerRef.current) {
+      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    }
+  }, [chatMessages]);
+
+  async function handleSendDashboardChat(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    const text = chatInput.trim();
+    if (!text || !activeChatUser || sendingChat) return;
+
+    const patientObj = patients.find((p) => p.username === activeChatUser);
+    const patientDisplayName = patientObj?.name || activeChatUser;
+
+    setSendingChat(true);
+    try {
+      const newMsg = await api.sendChatMessage({
+        sender_username: username,
+        sender_name: doctorName || "Dr. " + username,
+        sender_role: "therapist",
+        recipient_username: activeChatUser,
+        recipient_name: patientDisplayName,
+        patient_username: activeChatUser,
+        message: text,
+      });
+
+      setChatMessages((prev) => [...prev, newMsg]);
+      setChatInput("");
+      loadChatThreads(true);
+    } catch (err) {
+      alert("Failed to send message: " + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setSendingChat(false);
+    }
+  }
+
+  function handleStartChatWithPatient(patientUser: string) {
+    setActiveChatUser(patientUser);
+    setTimeout(() => {
+      const el = document.getElementById("doctor-dashboard-chat");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth" });
+      }
+    }, 100);
+  }
+
+  const totalUnread = chatThreads.reduce((sum, t) => sum + (t.unread_count || 0), 0);
+  const activePatientObj = patients.find((p) => p.username === activeChatUser);
 
   const words = transcript ? transcript.trim().split(/\s+/).filter(Boolean).length : 0;
   const notesReady = [summary, entities, soap, birp].filter(Boolean).length;
@@ -76,8 +192,9 @@ export default function Dashboard() {
       />
 
       {/* Top Level Caseload & System Metrics */}
-      <div className="grid grid-4">
+      <div className="grid grid-4" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
         <Metric label="Active Patients" value={patients.length} />
+        <Metric label="Unread Messages" value={totalUnread > 0 ? `💬 ${totalUnread} new` : "0 unread"} />
         <Metric label="Current Session" value={fileName !== "None" ? fileName : "No file"} />
         <Metric label="Transcript Words" value={words.toLocaleString()} />
         <Metric label="Notes Generated" value={`${notesReady}/4`} />
@@ -219,12 +336,23 @@ export default function Dashboard() {
 
                       {/* Action */}
                       <td style={{ padding: "0.85rem", textAlign: "right" }}>
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => setSelectedPatient(p)}
-                        >
-                          View Chart →
-                        </button>
+                        <div style={{ display: "flex", gap: "0.4rem", justifyContent: "flex-end" }}>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => handleStartChatWithPatient(p.username)}
+                            title={`Chat with ${p.name} directly on dashboard`}
+                            style={{ fontSize: "0.78rem", padding: "0.25rem 0.55rem" }}
+                          >
+                            💬 Chat
+                          </button>
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setSelectedPatient(p)}
+                            style={{ fontSize: "0.78rem", padding: "0.25rem 0.55rem" }}
+                          >
+                            Chart →
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -233,6 +361,270 @@ export default function Dashboard() {
             </table>
           </div>
         )}
+      </div>
+
+      {/* ── 💬 DEDICATED DOCTOR-PATIENT CHAT SECTION IN DASHBOARD ── */}
+      <div id="doctor-dashboard-chat" className="card" style={{ marginTop: "1.75rem", borderTop: "4px solid #0284c7", padding: "1.25rem 1.5rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "1rem", marginBottom: "1rem" }}>
+          <div>
+            <span className="eyebrow" style={{ color: "#0284c7" }}>Care Team Direct Messaging</span>
+            <h3 style={{ margin: "0.2rem 0" }}>💬 Patient Consultation Chat</h3>
+            <p className="muted" style={{ fontSize: "0.85rem", margin: 0 }}>
+              Chat 1-on-1 with individual patients directly from your dashboard.
+            </p>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>Select Patient:</span>
+            <select
+              value={activeChatUser}
+              onChange={(e) => setActiveChatUser(e.target.value)}
+              style={{ padding: "0.4rem 0.75rem", fontSize: "0.85rem", minWidth: 200 }}
+            >
+              {patients.map((p) => {
+                const thread = chatThreads.find((t) => t.patient_username === p.username);
+                const unread = thread?.unread_count || 0;
+                return (
+                  <option key={p.username} value={p.username}>
+                    {p.name} ({p.username}) {unread > 0 ? `[${unread} unread]` : ""}
+                  </option>
+                );
+              })}
+            </select>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => navigate(`/messages?patient=${activeChatUser}`)}
+              title="Open full-page chat view"
+            >
+              ↗ Full Page
+            </button>
+          </div>
+        </div>
+
+        {/* Patient Selection Tabs / Chips */}
+        <div style={{ display: "flex", gap: "0.4rem", overflowX: "auto", paddingBottom: "0.5rem", marginBottom: "0.75rem" }}>
+          {patients.map((p) => {
+            const isSelected = p.username === activeChatUser;
+            const thread = chatThreads.find((t) => t.patient_username === p.username);
+            const unread = thread?.unread_count || 0;
+            return (
+              <button
+                key={p.username}
+                type="button"
+                onClick={() => setActiveChatUser(p.username)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.4rem",
+                  padding: "0.3rem 0.7rem",
+                  borderRadius: "999px",
+                  fontSize: "0.8rem",
+                  fontWeight: isSelected ? 700 : 500,
+                  border: isSelected ? "2px solid #0284c7" : "1px solid #cbd5e1",
+                  background: isSelected ? "#e0f2fe" : "#ffffff",
+                  color: isSelected ? "#0369a1" : "var(--text)",
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                }}
+              >
+                <span>👤 {p.name}</span>
+                {unread > 0 && (
+                  <span style={{ background: "#ef4444", color: "#fff", borderRadius: "999px", padding: "0.05rem 0.4rem", fontSize: "0.7rem", fontWeight: 700 }}>
+                    {unread}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Chat Conversation Box */}
+        <div
+          style={{
+            border: "1px solid var(--border)",
+            borderRadius: "8px",
+            background: "#ffffff",
+            display: "flex",
+            flexDirection: "column",
+            height: "450px",
+            overflow: "hidden",
+          }}
+        >
+          {/* Active Chat Header */}
+          <div
+            style={{
+              padding: "0.65rem 1rem",
+              background: "#f8fafc",
+              borderBottom: "1px solid var(--border)",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <span style={{ fontSize: "1.2rem" }}>🩺</span>
+              <div>
+                <strong style={{ fontSize: "0.92rem", color: "var(--text)" }}>
+                  {activePatientObj?.name || activeChatUser}
+                </strong>
+                <span className="muted" style={{ fontSize: "0.75rem", marginLeft: "0.5rem" }}>
+                  @{activeChatUser} • Direct 1-on-1 Consultation
+                </span>
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => navigate(`/medications?patient=${activeChatUser}`)}
+                style={{ fontSize: "0.75rem", padding: "0.2rem 0.5rem" }}
+              >
+                💊 Prescriptions
+              </button>
+              <span style={{ fontSize: "0.75rem", color: "#059669", fontWeight: 600 }}>
+                ● Active Thread
+              </span>
+            </div>
+          </div>
+
+          {/* Chat Messages Body */}
+          <div
+            ref={chatContainerRef}
+            style={{
+              flex: 1,
+              overflowY: "auto",
+              overflowX: "hidden",
+              padding: "1rem 1.25rem",
+              display: "flex",
+              flexDirection: "column",
+              gap: "0.75rem",
+              background: "#f8fafc",
+            }}
+          >
+            {loadingChat ? (
+              <div style={{ margin: "auto", color: "var(--muted)", fontSize: "0.85rem" }}>
+                Loading messages...
+              </div>
+            ) : chatMessages.length === 0 ? (
+              <div style={{ margin: "auto", textAlign: "center", color: "var(--muted)", padding: "1.5rem" }}>
+                <div style={{ fontSize: "2.2rem", marginBottom: "0.3rem" }}>💬</div>
+                <div style={{ fontWeight: 600, color: "var(--text)" }}>No messages yet with {activePatientObj?.name || activeChatUser}</div>
+                <p style={{ fontSize: "0.82rem", margin: "0.3rem 0 0" }}>
+                  Send an initial check-in message or answer clinical questions directly here.
+                </p>
+              </div>
+            ) : (
+              chatMessages.map((m) => {
+                const isDoctor = m.sender_role === "therapist";
+                return (
+                  <div
+                    key={m.id}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: isDoctor ? "flex-end" : "flex-start",
+                      width: "100%",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: "0.7rem",
+                        color: "var(--muted)",
+                        marginBottom: "0.15rem",
+                        paddingLeft: isDoctor ? 0 : "0.3rem",
+                        paddingRight: isDoctor ? "0.3rem" : 0,
+                      }}
+                    >
+                      {m.sender_name} • {new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </div>
+                    <div
+                      style={{
+                        maxWidth: "70%",
+                        padding: "0.6rem 0.95rem",
+                        borderRadius: isDoctor ? "14px 14px 2px 14px" : "14px 14px 14px 2px",
+                        background: isDoctor ? "#0284c7" : "#ffffff",
+                        color: isDoctor ? "#ffffff" : "var(--text)",
+                        boxShadow: "0 1px 2px rgba(0,0,0,0.06)",
+                        border: isDoctor ? "none" : "1px solid var(--border)",
+                        fontSize: "0.88rem",
+                        lineHeight: "1.4",
+                        wordBreak: "break-word",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {m.message}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Quick Prompts Bar */}
+          <div
+            style={{
+              padding: "0.35rem 0.75rem",
+              background: "#f1f5f9",
+              borderTop: "1px solid var(--border)",
+              display: "flex",
+              gap: "0.35rem",
+              overflowX: "auto",
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span style={{ fontSize: "0.72rem", color: "var(--muted)", alignSelf: "center", marginRight: "0.2rem" }}>
+              💡 Quick:
+            </span>
+            {QUICK_CHAT_PROMPTS.map((prompt, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setChatInput(prompt)}
+                style={{
+                  background: "#ffffff",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: "999px",
+                  padding: "0.15rem 0.55rem",
+                  fontSize: "0.72rem",
+                  color: "#334155",
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+
+          {/* Chat Input Bar */}
+          <form
+            onSubmit={handleSendDashboardChat}
+            style={{
+              padding: "0.6rem 0.85rem",
+              background: "#ffffff",
+              borderTop: "1px solid var(--border)",
+              display: "flex",
+              gap: "0.5rem",
+            }}
+          >
+            <input
+              type="text"
+              placeholder={`Message ${activePatientObj?.name || activeChatUser}...`}
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              disabled={sendingChat || !activeChatUser}
+              style={{ flex: 1, padding: "0.5rem 0.75rem", fontSize: "0.88rem", borderRadius: "6px", border: "1px solid var(--border)" }}
+            />
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={sendingChat || !chatInput.trim() || !activeChatUser}
+              style={{ padding: "0.5rem 1.1rem", fontSize: "0.88rem", display: "flex", alignItems: "center", gap: "0.3rem" }}
+            >
+              {sendingChat ? "Sending..." : "➤ Send"}
+            </button>
+          </form>
+        </div>
       </div>
 
       {/* ── PATIENT CHART MODAL ── */}
@@ -344,7 +736,17 @@ export default function Dashboard() {
             </div>
 
             {/* Quick Actions */}
-            <div style={{ display: "flex", gap: "0.75rem", justifyContent: "flex-end", marginTop: "1.25rem" }}>
+            <div style={{ display: "flex", gap: "0.75rem", justifyContent: "flex-end", marginTop: "1.25rem", flexWrap: "wrap" }}>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  const u = selectedPatient.username;
+                  setSelectedPatient(null);
+                  handleStartChatWithPatient(u);
+                }}
+              >
+                💬 Chat with {selectedPatient.name}
+              </button>
               <button
                 className="btn btn-secondary"
                 onClick={() => {
@@ -355,7 +757,7 @@ export default function Dashboard() {
                 📅 Schedule Appointment
               </button>
               <button
-                className="btn btn-primary"
+                className="btn btn-secondary"
                 onClick={() => {
                   setSelectedPatient(null);
                   navigate("/transcript");

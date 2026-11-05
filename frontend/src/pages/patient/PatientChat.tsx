@@ -180,7 +180,8 @@ export default function PatientChat() {
           style={{
             flex: 1,
             overflowY: "auto",
-            padding: "1.25rem",
+            overflowX: "hidden",
+            padding: "1.25rem 1.75rem",
             display: "flex",
             flexDirection: "column",
             gap: "0.85rem",
@@ -220,6 +221,8 @@ export default function PatientChat() {
                     display: "flex",
                     flexDirection: "column",
                     alignItems: isMe ? "flex-end" : "flex-start",
+                    width: "100%",
+                    boxSizing: "border-box",
                   }}
                 >
                   <div
@@ -235,7 +238,7 @@ export default function PatientChat() {
                   </div>
                   <div
                     style={{
-                      maxWidth: "75%",
+                      maxWidth: "70%",
                       padding: "0.75rem 1rem",
                       borderRadius: isMe ? "14px 14px 2px 14px" : "14px 14px 14px 2px",
                       background: isMe ? "var(--primary, #0284c7)" : "#ffffff",
@@ -245,6 +248,7 @@ export default function PatientChat() {
                       fontSize: "0.9rem",
                       lineHeight: "1.45",
                       wordBreak: "break-word",
+                      overflowWrap: "anywhere",
                     }}
                   >
                     {m.message}

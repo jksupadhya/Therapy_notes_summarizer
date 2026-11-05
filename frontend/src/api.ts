@@ -145,6 +145,14 @@ export interface PrescriptionCreate {
   prescribed_by?: string;
 }
 
+export interface PrescriptionUpdate {
+  medication_name?: string;
+  dosage?: string;
+  frequency?: string;
+  instructions?: string;
+  prescribed_by?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender_username: string;
@@ -169,6 +177,36 @@ export interface ChatThread {
   last_message_at: string | null;
   last_sender_name?: string;
   unread_count: number;
+}
+
+export interface Transaction {
+  id: string;
+  invoice_number: string;
+  patient_username: string;
+  patient_name: string;
+  patient_email?: string;
+  doctor_name: string;
+  service_description: string;
+  amount: number;
+  currency: string;
+  payment_status: "paid" | "pending" | "refunded";
+  payment_method: string;
+  transaction_reference?: string;
+  notes?: string;
+  created_at: string;
+  paid_at?: string | null;
+}
+
+export interface TransactionCreate {
+  patient_username: string;
+  patient_name: string;
+  doctor_name?: string;
+  service_description: string;
+  amount: number;
+  currency?: string;
+  payment_status?: "paid" | "pending";
+  payment_method?: string;
+  notes?: string;
 }
 
 async function postJSON<T>(url: string, body: unknown): Promise<T> {
@@ -244,6 +282,18 @@ export const api = {
 
   register(data: { username: string; password: string; name: string; role: "therapist" | "patient"; email?: string }) {
     return postJSON<AuthResponse>("/api/register", data);
+  },
+
+  forgotPassword(identifier: string) {
+    return postJSON<{ success: boolean; username: string; masked_email: string; code: string; message: string }>("/api/auth/forgot-password", { identifier });
+  },
+
+  resetPassword(identifier: string, code: string, new_password: string) {
+    return postJSON<{ success: boolean; message: string }>("/api/auth/reset-password", {
+      identifier,
+      code,
+      new_password,
+    });
   },
 
   async transcribe(file: File) {
@@ -410,10 +460,38 @@ export const api = {
     return postJSON<Prescription>("/api/prescriptions", data);
   },
 
+  autoAssignPrescriptions(transcript: string, patient_username: string, doctor_name?: string) {
+    return postJSON<{ assigned: Prescription[]; count: number; all_detected: MedicationEntry[] }>("/api/prescriptions/auto-assign", {
+      transcript,
+      patient_username,
+      doctor_name,
+    });
+  },
+
   deletePrescription(medId: string) {
     return fetch(`/api/prescriptions/${encodeURIComponent(medId)}`, { method: "DELETE" }).then((r) => {
       if (!r.ok) throw new Error(`Failed to delete prescription (${r.status})`);
       return r.json() as Promise<{ deleted: string }>;
+    });
+  },
+
+  updatePrescription(medId: string, data: PrescriptionUpdate) {
+    return fetch(`/api/prescriptions/${encodeURIComponent(medId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }).then(async (r) => {
+      if (!r.ok) {
+        let detail = `Failed to update prescription (${r.status})`;
+        try {
+          const err = await r.json();
+          if (err?.detail) detail = err.detail;
+        } catch {
+          /* ignore */
+        }
+        throw new Error(detail);
+      }
+      return r.json() as Promise<Prescription>;
     });
   },
 
@@ -446,13 +524,59 @@ export const api = {
     patient_username: string;
     message: string;
   }) {
-    return postJSON<ChatMessage>("/api/chat/messages", data);
+    return postJSON<ChatMessage>("/api/chat/message", data);
   },
 
   markChatRead(patientUsername: string, readerRole: "therapist" | "patient") {
     return postJSON<{ marked_read: number }>("/api/chat/read", {
       patient_username: patientUsername,
       reader_role: readerRole,
+    });
+  },
+
+  getTransactions(patientUsername?: string) {
+    const q = patientUsername ? `?patient_username=${encodeURIComponent(patientUsername)}` : "";
+    return fetch(`/api/transactions${q}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load transactions (${r.status})`);
+      return r.json() as Promise<{ transactions: Transaction[] }>;
+    });
+  },
+
+  getTransaction(txId: string) {
+    return fetch(`/api/transactions/${encodeURIComponent(txId)}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load receipt (${r.status})`);
+      return r.json() as Promise<Transaction>;
+    });
+  },
+
+  createTransaction(data: TransactionCreate) {
+    return postJSON<Transaction>("/api/transactions", data);
+  },
+
+  updateTransaction(txId: string, data: { payment_status?: string; payment_method?: string }) {
+    return fetch(`/api/transactions/${encodeURIComponent(txId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }).then(async (r) => {
+      if (!r.ok) {
+        let detail = `Failed to update transaction (${r.status})`;
+        try {
+          const err = await r.json();
+          if (err?.detail) detail = err.detail;
+        } catch {
+          /* ignore */
+        }
+        throw new Error(detail);
+      }
+      return r.json() as Promise<Transaction>;
+    });
+  },
+
+  deleteTransaction(txId: string) {
+    return fetch(`/api/transactions/${encodeURIComponent(txId)}`, { method: "DELETE" }).then((r) => {
+      if (!r.ok) throw new Error(`Failed to delete transaction (${r.status})`);
+      return r.json() as Promise<{ deleted: string }>;
     });
   },
 };

@@ -143,17 +143,43 @@ export default function Summary() {
   }
 
   async function generate() {
-    if (!transcript) {
-      setError("No transcript yet. Generate one on the Transcript page first.");
-      return;
+    let activeTranscript = transcript;
+    if (!activeTranscript) {
+      if (session.file) {
+        setBusy(true);
+        setError("");
+        try {
+          let text = "";
+          let tId: string | null = null;
+          if (session.file.name.toLowerCase().endsWith(".txt")) {
+            text = await session.file.text();
+            const ing = await api.ingestText(text);
+            tId = ing.transcript_id;
+          } else {
+            const res = await api.transcribe(session.file);
+            text = res.transcript;
+            tId = res.transcript_id;
+          }
+          session.setTranscript(text);
+          if (tId) session.setTranscriptId(tId);
+          activeTranscript = text;
+        } catch (e) {
+          setError((e instanceof Error ? e.message : "Transcription failed") + ". Is the backend running?");
+          setBusy(false);
+          return;
+        }
+      } else {
+        setError("No transcript yet. Upload an audio or text file from the sidebar first.");
+        return;
+      }
     }
     setBusy(true);
     setError("");
     try {
       let out = "";
-      if (panel === "clinical_note") out = (await api.combinedNote(transcript)).combined_note;
-      else if (panel === "summary") out = (await api.summary(transcript)).summary;
-      else if (panel === "entities") out = (await api.entities(transcript)).entities;
+      if (panel === "clinical_note") out = (await api.combinedNote(activeTranscript)).combined_note;
+      else if (panel === "summary") out = (await api.summary(activeTranscript)).summary;
+      else if (panel === "entities") out = (await api.entities(activeTranscript)).entities;
       setByPanel[panel](out);
     } catch (err) {
       setError((err instanceof Error ? err.message : "Failed") + ". Is the backend running?");
@@ -165,6 +191,41 @@ export default function Summary() {
   return (
     <>
       <Header title="Summary" subtitle="Summaries, key entities, and clinical notes." />
+
+      {!transcript && session.file && (
+        <div
+          className="alert alert-info"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "0.75rem",
+            marginBottom: "1rem",
+            padding: "0.85rem 1.25rem",
+            borderRadius: "var(--radius, 8px)",
+          }}
+        >
+          <div>
+            <strong>Audio File Ready:</strong> <span style={{ fontFamily: "monospace" }}>{session.file.name}</span>
+            <div className="muted" style={{ fontSize: "0.82rem" }}>
+              Click below to transcribe with Faster-Whisper and generate {label}.
+            </div>
+          </div>
+          <button
+            className="btn btn-primary"
+            onClick={generate}
+            disabled={busy}
+            style={{
+              background: "linear-gradient(135deg, #0284c7 0%, #0d9488 100%)",
+              color: "#fff",
+              fontWeight: 600,
+            }}
+          >
+            {busy ? <span className="spinner" /> : "⚡ Transcribe & Generate"}
+          </button>
+        </div>
+      )}
 
       <div className="segmented" style={{ marginBottom: "1rem" }} role="tablist">
         {PANELS.map((p) => (

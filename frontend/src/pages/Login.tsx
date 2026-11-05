@@ -5,9 +5,11 @@ import Header from "../components/Header";
 
 type PortalType = "admin" | "patient";
 type PatientMode = "signin" | "register";
+type ViewMode = "login" | "forgot";
 
 export default function Login() {
   const { login } = useAuth();
+  const [viewMode, setViewMode] = useState<ViewMode>("login");
   const [portal, setPortal] = useState<PortalType>("patient");
   const [patientMode, setPatientMode] = useState<PatientMode>("signin");
 
@@ -25,6 +27,18 @@ export default function Login() {
   const [regPass, setRegPass] = useState("");
   const [regEmail, setRegEmail] = useState("");
 
+  // Forgot Password fields & state
+  const [forgotIdentifier, setForgotIdentifier] = useState("");
+  const [forgotStep, setForgotStep] = useState<1 | 2>(1);
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [maskedEmail, setMaskedEmail] = useState("");
+  const [demoCode, setDemoCode] = useState("");
+  const [forgotError, setForgotError] = useState("");
+  const [forgotSuccessMsg, setForgotSuccessMsg] = useState("");
+  const [forgotLoading, setForgotLoading] = useState(false);
+
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -32,6 +46,7 @@ export default function Login() {
   async function handleAdminLogin(e: FormEvent) {
     e.preventDefault();
     setError("");
+    setForgotSuccessMsg("");
     setLoading(true);
     try {
       const res = await api.login(adminUser, adminPass, "admin");
@@ -47,6 +62,7 @@ export default function Login() {
   async function handlePatientLogin(e: FormEvent) {
     e.preventDefault();
     setError("");
+    setForgotSuccessMsg("");
     setLoading(true);
     try {
       const res = await api.login(patientUser, patientPass, "patient");
@@ -62,6 +78,7 @@ export default function Login() {
   async function handlePatientRegister(e: FormEvent) {
     e.preventDefault();
     setError("");
+    setForgotSuccessMsg("");
     setLoading(true);
     try {
       const res = await api.register({
@@ -82,6 +99,7 @@ export default function Login() {
   // 1-Click quick login
   async function quickLogin(u: string, p: string, targetPortal: PortalType) {
     setError("");
+    setForgotSuccessMsg("");
     setLoading(true);
     try {
       const res = await api.login(u, p, targetPortal);
@@ -93,6 +111,63 @@ export default function Login() {
     }
   }
 
+  // Step 1: Request Password Recovery Code
+  async function handleRequestRecoveryCode(e: FormEvent) {
+    e.preventDefault();
+    setForgotError("");
+    setForgotLoading(true);
+    try {
+      const res = await api.forgotPassword(forgotIdentifier.trim());
+      setMaskedEmail(res.masked_email || "your registered email");
+      setDemoCode(res.code || "");
+      setRecoveryCode(res.code || "");
+      setForgotStep(2);
+    } catch (err) {
+      setForgotError(err instanceof Error ? err.message : "Account lookup failed. Please check your username or email.");
+    } finally {
+      setForgotLoading(false);
+    }
+  }
+
+  // Step 2: Confirm Code and Reset Password
+  async function handleConfirmResetPassword(e: FormEvent) {
+    e.preventDefault();
+    setForgotError("");
+    if (newPassword.length < 6) {
+      setForgotError("New password must be at least 6 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setForgotError("Passwords do not match. Please re-type your new password.");
+      return;
+    }
+
+    setForgotLoading(true);
+    try {
+      const res = await api.resetPassword(forgotIdentifier.trim(), recoveryCode.trim(), newPassword);
+      setForgotSuccessMsg(res.message || "Password successfully reset! Please log in.");
+      // Pre-populate username on sign in
+      if (portal === "admin") {
+        setAdminUser(forgotIdentifier.trim());
+        setAdminPass("");
+      } else {
+        setPatientUser(forgotIdentifier.trim());
+        setPatientPass("");
+      }
+      // Return to login screen
+      setViewMode("login");
+      setForgotStep(1);
+      setForgotIdentifier("");
+      setRecoveryCode("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch (err) {
+      setForgotError(err instanceof Error ? err.message : "Password reset failed. Invalid or expired code.");
+    } finally {
+      setForgotLoading(false);
+    }
+  }
+
   return (
     <div className="login-wrap">
       <div className="login-card" style={{ maxWidth: "480px" }}>
@@ -101,309 +176,532 @@ export default function Login() {
           subtitle="Enterprise Health Records & Client Care Gateway"
         />
 
-        {/* Portal Selector Tabs */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: "0.5rem",
-            marginBottom: "1.25rem",
-            background: "#e2e8f0",
-            padding: "0.35rem",
-            borderRadius: "12px",
-          }}
-        >
-          <button
-            type="button"
-            className="btn"
+        {forgotSuccessMsg && viewMode === "login" && (
+          <div
+            className="alert"
             style={{
-              padding: "0.6rem 0.5rem",
-              background: portal === "patient" ? "var(--surface)" : "transparent",
-              color: portal === "patient" ? "#047857" : "var(--muted)",
-              fontWeight: portal === "patient" ? 700 : 500,
-              boxShadow: portal === "patient" ? "0 2px 6px rgba(0,0,0,0.08)" : "none",
-              border: "none",
-              borderRadius: "9px",
-            }}
-            onClick={() => {
-              setPortal("patient");
-              setError("");
+              marginBottom: "1rem",
+              background: "#dcfce7",
+              borderColor: "#86efac",
+              color: "#166534",
+              fontWeight: 600,
             }}
           >
-            🌱 Client & Patient
-          </button>
-          <button
-            type="button"
-            className="btn"
-            style={{
-              padding: "0.6rem 0.5rem",
-              background: portal === "admin" ? "var(--surface)" : "transparent",
-              color: portal === "admin" ? "var(--primary-dark)" : "var(--muted)",
-              fontWeight: portal === "admin" ? 700 : 500,
-              boxShadow: portal === "admin" ? "0 2px 6px rgba(0,0,0,0.08)" : "none",
-              border: "none",
-              borderRadius: "9px",
-            }}
-            onClick={() => {
-              setPortal("admin");
-              setError("");
-            }}
-          >
-            🔐 Clinical & Admin
-          </button>
-        </div>
-
-        {/* ── CLINICAL & ADMIN STAFF PORTAL ── */}
-        {portal === "admin" && (
-          <div className="card" style={{ borderTop: "4px solid var(--primary)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
-              <span className="eyebrow" style={{ color: "var(--primary-dark)" }}>Staff Gateway</span>
-              <span className="role-badge role-badge-therapist">🔒 HIPAA Secure</span>
-            </div>
-            <h3>Clinician & Admin Sign-in</h3>
-            <p className="muted" style={{ fontSize: "0.9rem", marginBottom: "1rem" }}>
-              Restricted to authorized medical providers, therapists, and staff.
-            </p>
-
-            <form onSubmit={handleAdminLogin}>
-              <div className="field">
-                <label htmlFor="admin-user">Staff ID / Username</label>
-                <input
-                  id="admin-user"
-                  type="text"
-                  autoComplete="username"
-                  value={adminUser}
-                  onChange={(e) => setAdminUser(e.target.value)}
-                  placeholder="e.g. dr_smith or admin"
-                  required
-                />
-              </div>
-
-              <div className="field">
-                <label htmlFor="admin-pass">Password</label>
-                <input
-                  id="admin-pass"
-                  type="password"
-                  autoComplete="current-password"
-                  value={adminPass}
-                  onChange={(e) => setAdminPass(e.target.value)}
-                  placeholder="Enter staff password"
-                  required
-                />
-              </div>
-
-              {error && (
-                <div className="alert alert-error" role="alert">
-                  {error}
-                </div>
-              )}
-
-              <button className="btn btn-primary btn-block" type="submit" disabled={loading}>
-                {loading ? <span className="spinner" /> : "Authenticate as Staff"}
-              </button>
-            </form>
-
-            <div className="demo-box" style={{ marginTop: "1.25rem" }}>
-              <div className="demo-box-title">⚡ Quick Clinical Demos</div>
-              <div className="demo-btns">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => quickLogin("dr_smith", "therapist123", "admin")}
-                  disabled={loading}
-                >
-                  🩺 Dr. Smith (PsyD)
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => quickLogin("admin", "admin123", "admin")}
-                  disabled={loading}
-                >
-                  🔑 Clinic Admin
-                </button>
-              </div>
-            </div>
-
-            <div style={{ marginTop: "1rem", textAlign: "center", fontSize: "0.78rem", color: "var(--muted)" }}>
-              🛡️ Protected by 256-bit JWT cryptographic signatures & brute-force account lockout.
-            </div>
+            ✅ {forgotSuccessMsg}
           </div>
         )}
 
-        {/* ── CLIENT & PATIENT PORTAL ── */}
-        {portal === "patient" && (
-          <div className="card" style={{ borderTop: "4px solid #059669" }}>
+        {/* ════════════════════════════════════════════════════════════════════════════
+            FORGOT PASSWORD / PASSWORD RESET CARD
+           ════════════════════════════════════════════════════════════════════════════ */}
+        {viewMode === "forgot" ? (
+          <div className="card" style={{ borderTop: "4px solid #0284c7" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
-              <span className="eyebrow" style={{ color: "#059669" }}>Client Gateway</span>
-              <span className="role-badge role-badge-patient">🌱 Patient Space</span>
+              <span className="eyebrow" style={{ color: "#0284c7" }}>Security & Recovery</span>
+              <span className="role-badge" style={{ background: "#e0f2fe", color: "#0369a1" }}>🔐 Self-Service Reset</span>
             </div>
 
-            {/* Patient Mode Tabs (Sign In vs Register) */}
-            <div className="auth-tabs" style={{ marginBottom: "1rem" }}>
+            <h3 style={{ margin: "0.25rem 0 0.5rem 0" }}>Reset Your Password</h3>
+            <p className="muted" style={{ fontSize: "0.88rem", marginBottom: "1.25rem" }}>
+              {forgotStep === 1
+                ? "Enter your account username or registered email address to receive a 6-digit verification code."
+                : `Enter the 6-digit recovery code sent to ${maskedEmail} and choose your new password.`}
+            </p>
+
+            {forgotError && (
+              <div className="alert alert-error" role="alert" style={{ marginBottom: "1rem" }}>
+                ⚠️ {forgotError}
+              </div>
+            )}
+
+            {/* STEP 1: Enter Username / Email */}
+            {forgotStep === 1 && (
+              <form onSubmit={handleRequestRecoveryCode}>
+                <div className="field">
+                  <label htmlFor="forgot-ident">Username or Registered Email</label>
+                  <input
+                    id="forgot-ident"
+                    type="text"
+                    value={forgotIdentifier}
+                    onChange={(e) => setForgotIdentifier(e.target.value)}
+                    placeholder="e.g. patient_alex, admin, or alex.j@example.com"
+                    required
+                    autoFocus
+                  />
+                </div>
+
+                <button className="btn btn-primary btn-block" type="submit" disabled={forgotLoading} style={{ marginTop: "0.5rem" }}>
+                  {forgotLoading ? <span className="spinner" /> : "Request Recovery Code →"}
+                </button>
+              </form>
+            )}
+
+            {/* STEP 2: Enter Code and New Password */}
+            {forgotStep === 2 && (
+              <form onSubmit={handleConfirmResetPassword}>
+                {demoCode && (
+                  <div
+                    style={{
+                      background: "#f0fdf4",
+                      border: "1px dashed #22c55e",
+                      borderRadius: "8px",
+                      padding: "0.6rem 0.8rem",
+                      marginBottom: "1rem",
+                      fontSize: "0.85rem",
+                      color: "#15803d",
+                    }}
+                  >
+                    <strong>📩 Verification Code Generated:</strong>
+                    <div style={{ marginTop: "0.2rem", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <span>Code dispatched to <em>{maskedEmail}</em></span>
+                      <span
+                        style={{
+                          background: "#dcfce7",
+                          padding: "0.2rem 0.6rem",
+                          borderRadius: "4px",
+                          fontWeight: 700,
+                          letterSpacing: "1px",
+                          color: "#166534",
+                        }}
+                      >
+                        {demoCode}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="field">
+                  <label htmlFor="recovery-code">6-Digit Verification Code</label>
+                  <input
+                    id="recovery-code"
+                    type="text"
+                    maxLength={6}
+                    value={recoveryCode}
+                    onChange={(e) => setRecoveryCode(e.target.value)}
+                    placeholder="e.g. 123456"
+                    required
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="new-pass">New Password</label>
+                  <input
+                    id="new-pass"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    required
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="confirm-pass">Confirm New Password</label>
+                  <input
+                    id="confirm-pass"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    required
+                  />
+                </div>
+
+                <button
+                  className="btn btn-primary btn-block"
+                  type="submit"
+                  disabled={forgotLoading}
+                  style={{ background: "#059669", borderColor: "#059669", marginTop: "0.5rem" }}
+                >
+                  {forgotLoading ? <span className="spinner" /> : "Save New Password & Unlock Account"}
+                </button>
+              </form>
+            )}
+
+            <div style={{ marginTop: "1.25rem", textAlign: "center" }}>
               <button
                 type="button"
-                className={`auth-tab ${patientMode === "signin" ? "active" : ""}`}
                 onClick={() => {
-                  setPatientMode("signin");
+                  setViewMode("login");
+                  setForgotError("");
+                  setForgotStep(1);
+                }}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "var(--muted)",
+                  fontSize: "0.85rem",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                  textDecoration: "underline",
+                }}
+              >
+                ← Return to Sign In
+              </button>
+            </div>
+          </div>
+        ) : (
+          /* ════════════════════════════════════════════════════════════════════════════
+             STANDARD LOGIN CARD (Portal Selector + Patient / Admin Forms)
+             ════════════════════════════════════════════════════════════════════════════ */
+          <>
+            {/* Portal Selector Tabs */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: "0.5rem",
+                marginBottom: "1.25rem",
+                background: "#e2e8f0",
+                padding: "0.35rem",
+                borderRadius: "12px",
+              }}
+            >
+              <button
+                type="button"
+                className="btn"
+                style={{
+                  padding: "0.6rem 0.5rem",
+                  background: portal === "patient" ? "var(--surface)" : "transparent",
+                  color: portal === "patient" ? "#047857" : "var(--muted)",
+                  fontWeight: portal === "patient" ? 700 : 500,
+                  boxShadow: portal === "patient" ? "0 2px 6px rgba(0,0,0,0.08)" : "none",
+                  border: "none",
+                  borderRadius: "9px",
+                }}
+                onClick={() => {
+                  setPortal("patient");
                   setError("");
                 }}
               >
-                Sign In
+                🌱 Client & Patient
               </button>
               <button
                 type="button"
-                className={`auth-tab ${patientMode === "register" ? "active" : ""}`}
+                className="btn"
+                style={{
+                  padding: "0.6rem 0.5rem",
+                  background: portal === "admin" ? "var(--surface)" : "transparent",
+                  color: portal === "admin" ? "var(--primary-dark)" : "var(--muted)",
+                  fontWeight: portal === "admin" ? 700 : 500,
+                  boxShadow: portal === "admin" ? "0 2px 6px rgba(0,0,0,0.08)" : "none",
+                  border: "none",
+                  borderRadius: "9px",
+                }}
                 onClick={() => {
-                  setPatientMode("register");
+                  setPortal("admin");
                   setError("");
                 }}
               >
-                New Patient Sign Up
+                🔐 Clinical & Admin
               </button>
             </div>
 
-            {patientMode === "signin" ? (
-              <>
-                <h3>Welcome back</h3>
+            {/* ── CLINICAL & ADMIN STAFF PORTAL ── */}
+            {portal === "admin" && (
+              <div className="card" style={{ borderTop: "4px solid var(--primary)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
+                  <span className="eyebrow" style={{ color: "var(--primary-dark)" }}>Staff Gateway</span>
+                  <span className="role-badge role-badge-therapist">🔒 HIPAA Secure</span>
+                </div>
+                <h3>Clinician & Admin Sign-in</h3>
                 <p className="muted" style={{ fontSize: "0.9rem", marginBottom: "1rem" }}>
-                  Sign in to view your appointments, homework practices, and log your daily check-in.
+                  Restricted to authorized medical providers, therapists, and staff.
                 </p>
 
-                <form onSubmit={handlePatientLogin}>
+                <form onSubmit={handleAdminLogin}>
                   <div className="field">
-                    <label htmlFor="patient-user">Patient Username</label>
+                    <label htmlFor="admin-user">Staff ID / Username</label>
                     <input
-                      id="patient-user"
+                      id="admin-user"
                       type="text"
                       autoComplete="username"
-                      value={patientUser}
-                      onChange={(e) => setPatientUser(e.target.value)}
-                      placeholder="e.g. patient_alex"
+                      value={adminUser}
+                      onChange={(e) => setAdminUser(e.target.value)}
+                      placeholder="e.g. dr_smith or admin"
                       required
                     />
                   </div>
 
-                  <div className="field">
-                    <label htmlFor="patient-pass">Password</label>
+                  <div className="field" style={{ marginBottom: "0.35rem" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <label htmlFor="admin-pass" style={{ marginBottom: 0 }}>Password</label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForgotIdentifier(adminUser || "");
+                          setViewMode("forgot");
+                          setForgotStep(1);
+                          setError("");
+                          setForgotError("");
+                        }}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          color: "var(--primary)",
+                          fontSize: "0.82rem",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          padding: 0,
+                          textDecoration: "underline",
+                        }}
+                      >
+                        Forgot Password?
+                      </button>
+                    </div>
                     <input
-                      id="patient-pass"
+                      id="admin-pass"
                       type="password"
                       autoComplete="current-password"
-                      value={patientPass}
-                      onChange={(e) => setPatientPass(e.target.value)}
-                      placeholder="Enter password"
+                      value={adminPass}
+                      onChange={(e) => setAdminPass(e.target.value)}
+                      placeholder="Enter staff password"
                       required
+                      style={{ marginTop: "0.35rem" }}
                     />
                   </div>
 
                   {error && (
-                    <div className="alert alert-error" role="alert">
+                    <div className="alert alert-error" role="alert" style={{ marginTop: "0.75rem" }}>
                       {error}
                     </div>
                   )}
 
-                  <button
-                    className="btn btn-primary btn-block"
-                    type="submit"
-                    style={{ background: "#059669", borderColor: "#059669" }}
-                    disabled={loading}
-                  >
-                    {loading ? <span className="spinner" /> : "Sign in to Patient Portal"}
+                  <button className="btn btn-primary btn-block" type="submit" disabled={loading} style={{ marginTop: "0.75rem" }}>
+                    {loading ? <span className="spinner" /> : "Authenticate as Staff"}
                   </button>
                 </form>
 
                 <div className="demo-box" style={{ marginTop: "1.25rem" }}>
-                  <div className="demo-box-title">⚡ Quick Patient Demo</div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-block btn-sm"
-                    onClick={() => quickLogin("patient_alex", "patient123", "patient")}
-                    disabled={loading}
-                  >
-                    🌱 Sign in as Alex Johnson (Demo Patient)
-                  </button>
+                  <div className="demo-box-title">⚡ Quick Clinical Demos</div>
+                  <div className="demo-btns">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => quickLogin("dr_smith", "therapist123", "admin")}
+                      disabled={loading}
+                    >
+                      🩺 Dr. Smith (PsyD)
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => quickLogin("admin", "admin123", "admin")}
+                      disabled={loading}
+                    >
+                      🔑 Clinic Admin
+                    </button>
+                  </div>
                 </div>
-              </>
-            ) : (
-              <>
-                <h3>Patient Registration</h3>
-                <p className="muted" style={{ fontSize: "0.9rem", marginBottom: "1rem" }}>
-                  Create your personal therapy and wellness account.
-                </p>
 
-                <form onSubmit={handlePatientRegister}>
-                  <div className="field">
-                    <label htmlFor="reg-name">Your Full Name</label>
-                    <input
-                      id="reg-name"
-                      type="text"
-                      value={regName}
-                      onChange={(e) => setRegName(e.target.value)}
-                      placeholder="e.g. Jordan Lee"
-                      required
-                    />
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="reg-user">Choose a Username</label>
-                    <input
-                      id="reg-user"
-                      type="text"
-                      autoComplete="username"
-                      value={regUser}
-                      onChange={(e) => setRegUser(e.target.value)}
-                      placeholder="e.g. jordan_lee"
-                      required
-                    />
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="reg-pass">Create a Password</label>
-                    <input
-                      id="reg-pass"
-                      type="password"
-                      autoComplete="new-password"
-                      value={regPass}
-                      onChange={(e) => setRegPass(e.target.value)}
-                      placeholder="Minimum 6 characters"
-                      required
-                    />
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="reg-email">Email (Optional)</label>
-                    <input
-                      id="reg-email"
-                      type="email"
-                      value={regEmail}
-                      onChange={(e) => setRegEmail(e.target.value)}
-                      placeholder="jordan@example.com"
-                    />
-                  </div>
-
-                  {error && (
-                    <div className="alert alert-error" role="alert">
-                      {error}
-                    </div>
-                  )}
-
-                  <button
-                    className="btn btn-primary btn-block"
-                    type="submit"
-                    style={{ background: "#059669", borderColor: "#059669" }}
-                    disabled={loading}
-                  >
-                    {loading ? <span className="spinner" /> : "Complete Registration"}
-                  </button>
-                </form>
-              </>
+                <div style={{ marginTop: "1rem", textAlign: "center", fontSize: "0.78rem", color: "var(--muted)" }}>
+                  🛡️ Protected by 256-bit JWT cryptographic signatures & brute-force account lockout.
+                </div>
+              </div>
             )}
 
-            <div style={{ marginTop: "1rem", textAlign: "center", fontSize: "0.78rem", color: "var(--muted)" }}>
-              🔒 Your personal health information is private and encrypted.
-            </div>
-          </div>
+            {/* ── CLIENT & PATIENT PORTAL ── */}
+            {portal === "patient" && (
+              <div className="card" style={{ borderTop: "4px solid #059669" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
+                  <span className="eyebrow" style={{ color: "#059669" }}>Client Gateway</span>
+                  <span className="role-badge role-badge-patient">🌱 Patient Space</span>
+                </div>
+
+                {/* Patient Mode Tabs (Sign In vs Register) */}
+                <div className="auth-tabs" style={{ marginBottom: "1rem" }}>
+                  <button
+                    type="button"
+                    className={`auth-tab ${patientMode === "signin" ? "active" : ""}`}
+                    onClick={() => {
+                      setPatientMode("signin");
+                      setError("");
+                    }}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    className={`auth-tab ${patientMode === "register" ? "active" : ""}`}
+                    onClick={() => {
+                      setPatientMode("register");
+                      setError("");
+                    }}
+                  >
+                    New Patient Sign Up
+                  </button>
+                </div>
+
+                {patientMode === "signin" ? (
+                  <>
+                    <h3>Welcome back</h3>
+                    <p className="muted" style={{ fontSize: "0.9rem", marginBottom: "1rem" }}>
+                      Sign in to view your appointments, homework practices, and log your daily check-in.
+                    </p>
+
+                    <form onSubmit={handlePatientLogin}>
+                      <div className="field">
+                        <label htmlFor="patient-user">Patient Username</label>
+                        <input
+                          id="patient-user"
+                          type="text"
+                          autoComplete="username"
+                          value={patientUser}
+                          onChange={(e) => setPatientUser(e.target.value)}
+                          placeholder="e.g. patient_alex"
+                          required
+                        />
+                      </div>
+
+                      <div className="field" style={{ marginBottom: "0.35rem" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                          <label htmlFor="patient-pass" style={{ marginBottom: 0 }}>Password</label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setForgotIdentifier(patientUser || "");
+                              setViewMode("forgot");
+                              setForgotStep(1);
+                              setError("");
+                              setForgotError("");
+                            }}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "#059669",
+                              fontSize: "0.82rem",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              padding: 0,
+                              textDecoration: "underline",
+                            }}
+                          >
+                            Forgot Password?
+                          </button>
+                        </div>
+                        <input
+                          id="patient-pass"
+                          type="password"
+                          autoComplete="current-password"
+                          value={patientPass}
+                          onChange={(e) => setPatientPass(e.target.value)}
+                          placeholder="Enter password"
+                          required
+                          style={{ marginTop: "0.35rem" }}
+                        />
+                      </div>
+
+                      {error && (
+                        <div className="alert alert-error" role="alert" style={{ marginTop: "0.75rem" }}>
+                          {error}
+                        </div>
+                      )}
+
+                      <button
+                        className="btn btn-primary btn-block"
+                        type="submit"
+                        style={{ background: "#059669", borderColor: "#059669", marginTop: "0.75rem" }}
+                        disabled={loading}
+                      >
+                        {loading ? <span className="spinner" /> : "Sign in to Patient Portal"}
+                      </button>
+                    </form>
+
+                    <div className="demo-box" style={{ marginTop: "1.25rem" }}>
+                      <div className="demo-box-title">⚡ Quick Patient Demo</div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-block btn-sm"
+                        onClick={() => quickLogin("patient_alex", "patient123", "patient")}
+                        disabled={loading}
+                      >
+                        🌱 Sign in as Alex Johnson (Demo Patient)
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <h3>Patient Registration</h3>
+                    <p className="muted" style={{ fontSize: "0.9rem", marginBottom: "1rem" }}>
+                      Create your personal therapy and wellness account.
+                    </p>
+
+                    <form onSubmit={handlePatientRegister}>
+                      <div className="field">
+                        <label htmlFor="reg-name">Your Full Name</label>
+                        <input
+                          id="reg-name"
+                          type="text"
+                          value={regName}
+                          onChange={(e) => setRegName(e.target.value)}
+                          placeholder="e.g. Jordan Lee"
+                          required
+                        />
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="reg-user">Choose a Username</label>
+                        <input
+                          id="reg-user"
+                          type="text"
+                          autoComplete="username"
+                          value={regUser}
+                          onChange={(e) => setRegUser(e.target.value)}
+                          placeholder="e.g. jordan_lee"
+                          required
+                        />
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="reg-pass">Create a Password</label>
+                        <input
+                          id="reg-pass"
+                          type="password"
+                          autoComplete="new-password"
+                          value={regPass}
+                          onChange={(e) => setRegPass(e.target.value)}
+                          placeholder="Minimum 6 characters"
+                          required
+                        />
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="reg-email">Email (Optional)</label>
+                        <input
+                          id="reg-email"
+                          type="email"
+                          value={regEmail}
+                          onChange={(e) => setRegEmail(e.target.value)}
+                          placeholder="jordan@example.com"
+                        />
+                      </div>
+
+                      {error && (
+                        <div className="alert alert-error" role="alert">
+                          {error}
+                        </div>
+                      )}
+
+                      <button
+                        className="btn btn-primary btn-block"
+                        type="submit"
+                        style={{ background: "#059669", borderColor: "#059669" }}
+                        disabled={loading}
+                      >
+                        {loading ? <span className="spinner" /> : "Complete Registration"}
+                      </button>
+                    </form>
+                  </>
+                )}
+
+                <div style={{ marginTop: "1rem", textAlign: "center", fontSize: "0.78rem", color: "var(--muted)" }}>
+                  🔒 Your personal health information is private and encrypted.
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

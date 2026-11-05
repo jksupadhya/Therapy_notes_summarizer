@@ -11,6 +11,7 @@ import Appointments from "./pages/Appointments";
 import MedicationTracker from "./pages/MedicationTracker";
 import LiveVoiceChat from "./pages/LiveVoiceChat";
 import DoctorMessages from "./pages/DoctorMessages";
+import BillingTransactions from "./pages/BillingTransactions";
 
 // Patient portal pages
 import PatientHome from "./pages/patient/PatientHome";
@@ -19,6 +20,7 @@ import PatientCheckin from "./pages/patient/PatientCheckin";
 import PatientGoals from "./pages/patient/PatientGoals";
 import PatientMedications from "./pages/patient/PatientMedications";
 import PatientChat from "./pages/patient/PatientChat";
+import PatientBilling from "./pages/patient/PatientBilling";
 
 export default function App() {
   const { token, role } = useAuth();
@@ -47,6 +49,7 @@ export default function App() {
             <Route path="/patient/checkin" element={<PatientCheckin />} />
             <Route path="/patient/goals" element={<PatientGoals />} />
             <Route path="/patient/medications" element={<PatientMedications />} />
+            <Route path="/patient/billing" element={<PatientBilling />} />
             <Route path="*" element={<Navigate to="/patient" replace />} />
           </>
         ) : (
@@ -60,6 +63,7 @@ export default function App() {
             <Route path="/lab-report" element={<LabReport />} />
             <Route path="/appointments" element={<Appointments />} />
             <Route path="/medications" element={<MedicationTracker />} />
+            <Route path="/billing" element={<BillingTransactions />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </>
         )}

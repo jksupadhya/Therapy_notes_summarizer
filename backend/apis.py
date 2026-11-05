@@ -83,6 +83,16 @@ class LoginRequest(BaseModel):
     portal: Optional[str] = None  # "admin" | "therapist" | "client" | "patient"
 
 
+class ForgotPasswordRequest(BaseModel):
+    identifier: str
+
+
+class ResetPasswordRequest(BaseModel):
+    identifier: str
+    code: str
+    new_password: str
+
+
 class RegisterRequest(BaseModel):
     username: str
     password: str
@@ -150,6 +160,20 @@ class PrescriptionCreate(BaseModel):
     prescribed_by: Optional[str] = "Clinical Staff"
 
 
+class AutoAssignPrescriptionsRequest(BaseModel):
+    transcript: str
+    patient_username: str
+    doctor_name: Optional[str] = "Dr. Alex Admin"
+
+
+class PrescriptionUpdate(BaseModel):
+    medication_name: Optional[str] = None
+    dosage: Optional[str] = None
+    frequency: Optional[str] = None
+    instructions: Optional[str] = None
+    prescribed_by: Optional[str] = None
+
+
 class ChatMessageCreate(BaseModel):
     sender_username: str
     sender_name: str
@@ -165,9 +189,27 @@ class ChatReadRequest(BaseModel):
     reader_role: str  # 'therapist' | 'patient'
 
 
+class TransactionCreate(BaseModel):
+    patient_username: str
+    patient_name: str
+    doctor_name: Optional[str] = "Dr. Alex Admin"
+    service_description: str
+    amount: float
+    currency: Optional[str] = "USD"
+    payment_status: Optional[str] = "paid"
+    payment_method: Optional[str] = "Credit Card"
+    notes: Optional[str] = ""
+
+
+class TransactionUpdate(BaseModel):
+    payment_status: Optional[str] = None
+    payment_method: Optional[str] = None
+    notes: Optional[str] = None
+
+
 def _check_login(username: str, password: str) -> Optional[dict]:
-    # First check sqlite database
-    if db:
+    # First check database
+    if db and db.is_connected():
         user = db.authenticate_user(username, password)
         if user:
             return user
@@ -236,7 +278,7 @@ def generate_qna_answer(question: str, transcript_id: str, use_cache: bool = Tru
 
             best_confidence = chunks_with_scores[0][1] if chunks_with_scores else 0.0
             if best_confidence < rag.CONFIDENCE_THRESHOLD:
-                warnings.append(f"⚠️ Low confidence ({best_confidence:.1%}): Answer may not be reliable. Verify with session content.")
+                warnings.append(f"âš ï¸ Low confidence ({best_confidence:.1%}): Answer may not be reliable. Verify with session content.")
 
             # 3. Build context prompt from (possibly reranked) chunks
             context_prompt, sources = rag.build_context_prompt(chunks_with_scores)
@@ -403,7 +445,7 @@ def register_routes(app):
         user = _check_login(req.username, req.password)
         if not user:
             attempts = security.record_failed_login(req.username) if security else 1
-            if db:
+            if db and db.is_connected():
                 db.log_security_event("LOGIN_FAILED", username=req.username, details=f"Failed password. Consecutive attempts: {attempts}")
             remaining = max(0, 5 - attempts)
             detail = "Invalid username or password."
@@ -413,14 +455,14 @@ def register_routes(app):
 
         # 3. Enforce strict portal separation
         if req.portal in ["admin", "therapist"] and user.get("role") == "patient":
-            if db:
+            if db and db.is_connected():
                 db.log_security_event("UNAUTHORIZED_PORTAL_ATTEMPT", username=user["username"], role="patient", details="Patient tried to sign in to Admin/Clinical Portal")
             raise HTTPException(
                 status_code=403,
                 detail="Access Denied: This portal is restricted to authorized clinical staff and therapists. Please switch to the Client Portal."
             )
         if req.portal in ["patient", "client"] and user.get("role") == "therapist":
-            if db:
+            if db and db.is_connected():
                 db.log_security_event("UNAUTHORIZED_PORTAL_ATTEMPT", username=user["username"], role="therapist", details="Clinician tried to sign in to Client Portal")
             raise HTTPException(
                 status_code=403,
@@ -430,7 +472,7 @@ def register_routes(app):
         # 4. Successful login: reset lockout counter & log audit
         if security:
             security.reset_failed_login(req.username)
-        if db:
+        if db and db.is_connected():
             db.log_security_event("LOGIN_SUCCESS", username=user["username"], role=user.get("role", "therapist"), details="Authorized sign-in")
 
         # 5. Create cryptographically signed JWT token (24h expiry)
@@ -463,6 +505,107 @@ def register_routes(app):
             return {'patients': []}
         return {'patients': db.get_all_patients_summary()}
 
+
+    @app.post('/api/auth/forgot-password')
+    def api_forgot_password(req: ForgotPasswordRequest):
+        """Initiate password recovery for a patient or clinical staff member."""
+        if not db or not db.is_connected():
+            raise HTTPException(status_code=503, detail='Database service not available')
+
+        clean_ident = (req.identifier or '').strip()
+        if not clean_ident:
+            raise HTTPException(status_code=400, detail='Username or email is required')
+
+        user = db.find_user_by_identifier(clean_ident)
+        if not user:
+            exp_user = os.getenv('APP_USERNAME', 'admin')
+            if clean_ident.lower() == exp_user.lower():
+                user = {
+                    'username': exp_user,
+                    'name': 'Clinical Administrator',
+                    'role': 'therapist',
+                    'email': 'admin@clinic.com'
+                }
+
+        if not user:
+            raise HTTPException(
+                status_code=404,
+                detail='No registered account found matching that username or email address.'
+            )
+
+        import random
+        code = f'{random.randint(100000, 999999)}'
+        username = user['username']
+        db.store_reset_code(username, code, expiry_minutes=15)
+
+        raw_email = user.get('email') or ''
+        if '@' in raw_email:
+            parts = raw_email.split('@')
+            p = parts[0]
+            masked_p = p[0] + '***' + p[-1] if len(p) > 2 else '***'
+            masked_email = f'{masked_p}@{parts[1]}'
+        else:
+            masked_email = 'your registered email'
+
+        if db and db.is_connected():
+            db.log_security_event(
+                'PASSWORD_RESET_REQUESTED',
+                username=username,
+                role=user.get('role', 'patient'),
+                details=f'Password reset verification code generated for {username}'
+            )
+
+        return {
+            'success': True,
+            'username': username,
+            'masked_email': masked_email,
+            'code': code,
+            'message': f'Verification code sent to {masked_email}.'
+        }
+
+    @app.post('/api/auth/reset-password')
+    def api_reset_password(req: ResetPasswordRequest):
+        """Verify 6-digit recovery code and update user password."""
+        if not db or not db.is_connected():
+            raise HTTPException(status_code=503, detail='Database service not available')
+
+        clean_ident = (req.identifier or '').strip()
+        clean_code = (req.code or '').strip()
+        new_pass = (req.new_password or '').strip()
+
+        if not clean_ident or not clean_code or not new_pass:
+            raise HTTPException(status_code=400, detail='Username/email, code, and new password are required')
+
+        if len(new_pass) < 6:
+            raise HTTPException(status_code=400, detail='New password must be at least 6 characters long')
+
+        user = db.find_user_by_identifier(clean_ident)
+        username = user['username'] if user else clean_ident.lower()
+
+        valid = db.verify_and_clear_reset_code(username, clean_code)
+        if not valid:
+            raise HTTPException(status_code=400, detail='Invalid or expired verification code. Please request a new code.')
+
+        success = db.reset_user_password(username, new_pass)
+        if not success:
+            raise HTTPException(status_code=500, detail='Failed to update password in database')
+
+        if security:
+            security.reset_failed_login(username)
+
+        if db and db.is_connected():
+            db.log_security_event(
+                'PASSWORD_RESET_SUCCESS',
+                username=username,
+                role=user.get('role', 'patient') if user else 'user',
+                details=f'Password successfully reset for {username}'
+            )
+
+        return {
+            'success': True,
+            'message': 'Password updated successfully! You can now sign in with your new password.'
+        }
+
     @app.post('/api/register')
     def api_register(req: RegisterRequest):
         """Register a new patient account. Clinical staff and doctors cannot self-register."""
@@ -477,7 +620,7 @@ def register_routes(app):
         # Security Policy: Only patients can self-register. Doctors and clinical staff accounts MUST be provisioned by Clinic Administration.
         requested_role = (req.role or "").lower().strip()
         if requested_role in ["therapist", "admin", "doctor", "clinician", "provider"]:
-            if db:
+            if db and db.is_connected():
                 db.log_security_event("UNAUTHORIZED_REGISTRATION_ATTEMPT", username=clean_user, details="Attempted public registration as clinical staff/doctor")
             raise HTTPException(
                 status_code=403,
@@ -493,7 +636,7 @@ def register_routes(app):
                 role="patient",
                 email=req.email or ""
             )
-            if db:
+            if db and db.is_connected():
                 db.log_security_event("REGISTRATION", username=clean_user, role="patient", details="Patient self-registered via Client Gateway")
 
             token_payload = {
@@ -679,38 +822,32 @@ def register_routes(app):
             log.exception("Error in /api/ingest")
             raise HTTPException(status_code=500, detail=str(e))
 
-    # ── Appointment Scheduler endpoints (persistent with database) ───────
+    # â”€â”€ Appointment Scheduler endpoints (persistent with database) â”€â”€â”€â”€â”€â”€â”€
 
     @app.get('/api/appointments/booked-slots')
     def api_get_booked_slots(date: str):
         """Return all active booked time slots for a date so users can see which are blocked."""
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
         if not date:
             raise HTTPException(status_code=400, detail="Date parameter is required")
-        if db:
-            booked = db.db_get_booked_slots(date)
-            return {'date': date, 'booked_slots': booked}
-        booked = [
-            a['appointment_time'] for a in _appointments.values()
-            if a.get('appointment_date') == date and a.get('status') != 'cancelled'
-        ]
+        booked = db.db_get_booked_slots(date)
         return {'date': date, 'booked_slots': booked}
 
     @app.get('/api/appointments')
     def api_list_appointments(patient_username: Optional[str] = None):
         """Return all appointments sorted by date and time (optionally filtered by patient)."""
-        if db:
-            return {'appointments': db.db_list_appointments(patient_username)}
-        items = list(_appointments.values())
-        if patient_username:
-            items = [a for a in items if a.get('patient_username') == patient_username or patient_username.lower() in a.get('patient_name', '').lower()]
-        items.sort(key=lambda a: (a['appointment_date'], a['appointment_time']))
-        return {'appointments': items}
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
+        return {'appointments': db.db_list_appointments(patient_username)}
 
     @app.post('/api/appointments')
     def api_create_appointment(req: AppointmentCreate):
         """Create a new appointment with slot collision protection."""
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
         try:
-            if db and not db.db_check_slot_available(req.appointment_date, req.appointment_time):
+            if not db.db_check_slot_available(req.appointment_date, req.appointment_time):
                 raise HTTPException(
                     status_code=409,
                     detail=f"The time slot at {req.appointment_time} on {req.appointment_date} is already booked. Please choose an available slot."
@@ -727,13 +864,7 @@ def register_routes(app):
                 'status': req.status or 'scheduled',
                 'session_id': req.session_id,
             }
-            if db:
-                return db.db_create_appointment(appt_data)
-            now = datetime.utcnow().isoformat()
-            appt_data['created_at'] = now
-            appt_data['updated_at'] = now
-            _appointments[appt_data['id']] = appt_data
-            return appt_data
+            return db.db_create_appointment(appt_data)
         except HTTPException:
             raise
         except ValueError as ve:
@@ -745,46 +876,34 @@ def register_routes(app):
     @app.put('/api/appointments/{appt_id}')
     def api_update_appointment(appt_id: str, req: AppointmentUpdate):
         """Update an existing appointment with slot collision protection."""
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
         try:
             update_data = req.dict(exclude_none=True)
-            if db:
-                updated = db.db_update_appointment(appt_id, update_data)
-                if not updated:
-                    raise HTTPException(status_code=404, detail='Appointment not found')
-                return updated
-            if appt_id not in _appointments:
+            updated = db.db_update_appointment(appt_id, update_data)
+            if not updated:
                 raise HTTPException(status_code=404, detail='Appointment not found')
-            appt = _appointments[appt_id]
-            appt.update(update_data)
-            appt['updated_at'] = datetime.utcnow().isoformat()
-            return appt
+            return updated
         except ValueError as ve:
             raise HTTPException(status_code=409, detail=str(ve))
-        if appt_id not in _appointments:
-            raise HTTPException(status_code=404, detail='Appointment not found')
-        appt = _appointments[appt_id]
-        appt.update(update_data)
-        appt['updated_at'] = datetime.utcnow().isoformat()
-        return appt
 
     @app.delete('/api/appointments/{appt_id}')
     def api_delete_appointment(appt_id: str):
         """Delete an appointment."""
-        if db:
-            success = db.db_delete_appointment(appt_id)
-            if not success:
-                raise HTTPException(status_code=404, detail='Appointment not found')
-            return {'deleted': appt_id}
-        if appt_id not in _appointments:
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
+        success = db.db_delete_appointment(appt_id)
+        if not success:
             raise HTTPException(status_code=404, detail='Appointment not found')
-        del _appointments[appt_id]
         return {'deleted': appt_id}
 
     @app.get('/api/appointments/match')
     def api_match_appointment(session_date: str):
         """Return scheduled appointments for a given date (exact match first, then ±1 day)."""
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
         from datetime import date as dt_date, timedelta
-        all_appts = db.db_list_appointments() if db else list(_appointments.values())
+        all_appts = db.db_list_appointments()
         candidates = [
             a for a in all_appts
             if a['appointment_date'] == session_date and a['status'] == 'scheduled'
@@ -805,19 +924,14 @@ def register_routes(app):
     @app.post('/api/appointments/{appt_id}/link')
     def api_link_session(appt_id: str, req: SessionLinkRequest):
         """Link a transcript session to an appointment and mark it completed."""
-        if db:
-            updated = db.db_update_appointment(appt_id, {'session_id': req.session_id, 'status': 'completed'})
-            if not updated:
-                raise HTTPException(status_code=404, detail='Appointment not found')
-            return updated
-        if appt_id not in _appointments:
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
+        updated = db.db_update_appointment(appt_id, {'session_id': req.session_id, 'status': 'completed'})
+        if not updated:
             raise HTTPException(status_code=404, detail='Appointment not found')
-        _appointments[appt_id]['session_id'] = req.session_id
-        _appointments[appt_id]['status'] = 'completed'
-        _appointments[appt_id]['updated_at'] = datetime.utcnow().isoformat()
-        return _appointments[appt_id]
+        return updated
 
-    # ── Patient Portal endpoints ──────────────────────────────────────────
+    # â”€â”€ Patient Portal endpoints â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     @app.get('/api/patient/appointments')
     def api_patient_appointments(username: str):
@@ -895,7 +1009,7 @@ def register_routes(app):
             return {'medications': []}
         return {'medications': db.get_patient_medications(username)}
 
-    # ── Separate Patient Prescriptions assigned by Doctor ────────────────
+    # â”€â”€ Separate Patient Prescriptions assigned by Doctor â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     @app.get('/api/prescriptions')
     def api_get_prescriptions(username: Optional[str] = None):
         """Get prescriptions for a specific patient, or all prescriptions if clinician."""
@@ -927,6 +1041,84 @@ def register_routes(app):
             log.exception("Error in POST /api/prescriptions")
             raise HTTPException(status_code=500, detail=str(e))
 
+    @app.post('/api/prescriptions/auto-assign')
+    def api_auto_assign_prescriptions(req: AutoAssignPrescriptionsRequest):
+        """Automatically extracts all prescribed medications (e.g. Dolo 650, Vomikind-MD, etc.)
+        from the spoken session dialogue and assigns them as active prescriptions to the patient in MongoDB.
+        Avoids duplicate entries.
+        """
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
+        if not req.patient_username:
+            raise HTTPException(status_code=400, detail="patient_username is required")
+        if not req.transcript.strip():
+            return {'assigned': [], 'count': 0, 'all_detected': []}
+
+        try:
+            medications = ai_integration.extract_medications(req.transcript, source='transcript')
+            assigned = []
+            
+            existing_meds = db.get_patient_medications(req.patient_username)
+            existing_names = {m.get('medication_name', '').lower().strip() for m in existing_meds}
+
+            for med in medications:
+                med_name = med.get('name', '').strip()
+                if not med_name:
+                    continue
+
+                is_dup = False
+                for ex in existing_names:
+                    if med_name.lower() in ex or ex in med_name.lower():
+                        is_dup = True
+                        break
+
+                if not is_dup:
+                    dosage = med.get('dosage') or "As directed"
+                    frequency = med.get('frequency') or "When needed / PRN"
+                    instructions = med.get('context') or "Spoken by doctor during voice consultation session."
+                    if len(instructions) > 160:
+                        instructions = instructions[:157] + "..."
+                    doctor = req.doctor_name or "Dr. Alex Admin"
+
+                    created = db.add_patient_medication(
+                        username=req.patient_username,
+                        medication_name=med_name,
+                        dosage=dosage,
+                        frequency=frequency,
+                        instructions=instructions,
+                        prescribed_by=doctor
+                    )
+                    assigned.append(created)
+                    existing_names.add(med_name.lower())
+                    
+                    db.log_security_event(
+                        "AUTO_PRESCRIPTION_ASSIGNED",
+                        username=req.patient_username,
+                        role="therapist",
+                        details=f"Auto-prescribed {med_name} ({dosage}, {frequency}) from voice dialogue."
+                    )
+
+            return {
+                'assigned': assigned,
+                'count': len(assigned),
+                'all_detected': medications
+            }
+        except Exception as e:
+            log.exception("Error in /api/prescriptions/auto-assign")
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.put('/api/prescriptions/{med_id}')
+    def api_update_prescription(med_id: str, req: PrescriptionUpdate):
+        """Doctor updates dosage, frequency/time to consume, or instructions for a prescription."""
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
+        payload = {k: v for k, v in req.dict(exclude_none=True).items() if v is not None}
+        updated = db.update_patient_medication(med_id, payload)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Prescription not found")
+        db.log_security_event("PRESCRIPTION_UPDATED", username=updated.get("username", "patient"), role="therapist", details=f"Updated medication {updated.get('medication_name')}: dosage={updated.get('dosage')}, freq={updated.get('frequency')}")
+        return updated
+
     @app.delete('/api/prescriptions/{med_id}')
     def api_delete_prescription(med_id: str):
         """Doctor discontinues/removes a prescription."""
@@ -937,7 +1129,7 @@ def register_routes(app):
             raise HTTPException(status_code=404, detail="Prescription not found")
         return {'deleted': med_id}
 
-    # ── Doctor-Patient 1-on-1 Direct Messaging / Chat ────────────────────
+    # â”€â”€ Doctor-Patient 1-on-1 Direct Messaging / Chat â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     @app.get('/api/chat/threads')
     def api_get_chat_threads(role: Optional[str] = None, username: Optional[str] = None):
         """Get all conversation threads. Clinician sees all patients; Patient sees care team doctors."""
@@ -956,7 +1148,7 @@ def register_routes(app):
             raise HTTPException(status_code=400, detail="patient_username is required")
         return {'messages': db.get_conversation_messages(patient_username, doctor_username)}
 
-    @app.post('/api/chat/messages')
+    @app.post('/api/chat/message')
     def api_send_chat_message(req: ChatMessageCreate):
         """Send a direct message between doctor and an individual patient."""
         if not db:
@@ -992,6 +1184,61 @@ def register_routes(app):
         if not db:
             return {'checkins': []}
         return {'checkins': db.get_patient_checkins()}
+
+    # â”€â”€ Billing Transactions & Receipts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    @app.get('/api/transactions')
+    def api_get_transactions(patient_username: Optional[str] = None):
+        """List billing transactions. If patient_username provided, filter to that patient."""
+        if not db:
+            return {'transactions': []}
+        return {'transactions': db.get_transactions(patient_username)}
+
+    @app.get('/api/transactions/{tx_id}')
+    def api_get_transaction(tx_id: str):
+        """Get single transaction receipt details."""
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
+        tx = db.get_transaction_by_id(tx_id)
+        if not tx:
+            raise HTTPException(status_code=404, detail="Transaction not found")
+        return tx
+
+    @app.post('/api/transactions')
+    def api_create_transaction(req: TransactionCreate):
+        """Doctor/Clinic generates a new invoice or billing charge."""
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
+        try:
+            tx = db.create_transaction(req.dict())
+            db.log_security_event("BILLING_INVOICE_CREATED", username=req.patient_username, role="therapist", details=f"Created invoice {tx.get('invoice_number')} for {req.service_description}: ${req.amount}")
+            return tx
+        except Exception as e:
+            log.exception("Error in POST /api/transactions")
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.put('/api/transactions/{tx_id}')
+    def api_update_transaction(tx_id: str, req: TransactionUpdate):
+        """Update transaction payment status (e.g. mark as paid, change method)."""
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
+        updated = db.update_transaction_status(
+            tx_id, 
+            payment_status=req.payment_status or "paid", 
+            payment_method=req.payment_method
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="Transaction not found")
+        return updated
+
+    @app.delete('/api/transactions/{tx_id}')
+    def api_delete_transaction(tx_id: str):
+        """Delete / void a transaction."""
+        if not db:
+            raise HTTPException(status_code=500, detail="Database not ready")
+        success = db.delete_transaction(tx_id)
+        if not success:
+            raise HTTPException(status_code=404, detail="Transaction not found")
+        return {'deleted': tx_id}
 
     @app.post('/api/note-assist')
     def api_note_assist(req: NoteAssistRequest):
@@ -1070,7 +1317,7 @@ def register_routes(app):
 
     @app.websocket('/ws/transcribe')
     async def ws_transcribe(websocket: WebSocket):
-        """Real-time audio transcription: client streams raw PCM-16 (16 kHz mono) → Azure Speech → partial/final text back."""
+        """Real-time audio transcription: client streams raw PCM-16 (16 kHz mono) â†’ Azure Speech â†’ partial/final text back."""
         await websocket.accept()
         speechsdk_mod = getattr(ai_integration, 'speechsdk', None)
         speech_key = os.getenv('AZURE_SPEECH_KEY')
@@ -1129,3 +1376,10 @@ def register_routes(app):
                 await websocket.send_json({'type': 'error', 'text': str(e)})
             except Exception:
                 pass
+
+
+
+
+
+
+

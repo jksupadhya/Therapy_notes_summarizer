@@ -869,11 +869,11 @@ def detect_risk_flags(transcript: str) -> list:
 
 # Common medication name patterns and dosage/frequency regex
 _MED_DOSAGE_PATTERN = re.compile(
-    r'(\d+(?:\.\d+)?)\s*(mg|mcg|g|ml|units?|IU|%|tabs?|tablets?|table\b|capsules?|drops?)|\b(650|500|250|100|75|50|25|20|10|8|5|4|2|1)\b',
+    r'(\d+(?:\.\d+)?)\s*(mg|mcg|milligrams?|g|ml|units?|IU|%|tabs?|tablets?|table\b|capsules?|drops?|puffs?)|\b(650|500|250|100|75|50|25|20|10|8|5|4|2|1)\b',
     re.IGNORECASE
 )
 _MED_FREQ_PATTERN = re.compile(
-    r'\b(once|twice|three\s+times?|four\s+times?|daily|every\s+\d+\s+hours?|'
+    r'\b(once|twice|three\s+times?|four\s+times?|daily|every\s+(?:\d+|one|two|three|four|five|six|eight|twelve)(?:\s*(?:to|-)\s*(?:\d+|one|two|three|four|five|six|eight|twelve))?\s*hours?|'
     r'at\s+bedtime|qd|bid|tid|qid|prn|as\s+needed|when\s+needed|if\s+needed|'
     r'when\s+fever(?:\s+comes)?|for\s+fever|if\s+fever|'
     r'for\s+vomiting|when\s+vomiting|for\s+nausea|when\s+nausea|'
@@ -883,7 +883,7 @@ _MED_FREQ_PATTERN = re.compile(
     re.IGNORECASE
 )
 _MED_ROUTE_PATTERN = re.compile(
-    r'\b(oral(ly)?|by\s+mouth|topical(ly)?|sublingual(ly)?|injection|inhaled?|'
+    r'\b(oral(ly)?|by\s+mouth|topical(ly)?|sublingual(ly)?|injection|inhaled?|inhalation|'
     r'IV\b|intravenous(ly)?|transdermal|patch|spray|drops?)\b',
     re.IGNORECASE
 )
@@ -932,6 +932,9 @@ _MED_KEYWORDS = re.compile(
     r'aspirin|aspirine|ibuprofen|advil|motrin|naproxen|aleve|diclofenac|voveran|aceclofenac|zerodol|'
     # Antiemetics / Anti-vomiting (Vomikind, Ondansetron, Emset, Domperidone)
     r'vomikind|ondansetron|emset|ondem|zofran|domperidone|vomistop|domstal|perinorm|metoclopramide|'
+    # Respiratory, Bronchodilators & Cough Spasms
+    r'benzonatate|benzana-tate|tessalon|albuterol|albutarol|salbutamol|ventolin|proair|'
+    r'guaifenesin|mucinex|dextromethorphan|robitussin|'
     # Antibiotics & Antihistamines
     r'penicillin|azithromycin|azithral|amoxicillin|augmentin|cefixime|ciprofloxacin|ofloxacin|metronidazole|'
     r'cetirizine|cetzine|levocetirizine|montelukast|allegra|fexofenadine'
@@ -940,6 +943,16 @@ _MED_KEYWORDS = re.compile(
 )
 
 _MED_CATEGORY_MAP = {
+    'benzonatate': 'Antitussive (Cough Suppressant)',
+    'benzana-tate': 'Antitussive (Cough Suppressant)',
+    'tessalon': 'Antitussive (Cough Suppressant)',
+    'albuterol': 'Bronchodilator (Beta-2 Agonist)',
+    'albutarol': 'Bronchodilator (Beta-2 Agonist)',
+    'salbutamol': 'Bronchodilator (Beta-2 Agonist)',
+    'ventolin': 'Bronchodilator (Beta-2 Agonist)',
+    'proair': 'Bronchodilator (Beta-2 Agonist)',
+    'guaifenesin': 'Expectorant',
+    'dextromethorphan': 'Antitussive',
     'penicillin': 'Antibiotic (Beta-lactam)',
     'lipitor': 'Statin (Lipid-lowering / Cholesterol)',
     'vomikind': 'Antiemetic (Nausea & Vomiting)',

@@ -1,8 +1,3 @@
-"""
-Clinical Note Summarizer & SOAP/BIRP Classifier using Random Forest
-Trained on MTS-Dialog Benchmark Dataset (ACL / NIH / EACL 2023)
-"""
-
 import os
 import re
 import joblib
