@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Therapy Notes Summarizer
 
 A clinical-documentation assistant for therapists. Upload a therapy session
@@ -189,3 +190,6 @@ below a confidence threshold are flagged. Results are cached per
 - The login is a lightweight demo gate (single credential pair from `.env`,
   in-memory tokens). For production, integrate a real identity provider and
   verify the token on each request — see `backend/apis.py` and `frontend/src/auth.tsx`.
+=======
+# Therapy_notes_summarizer
+>>>>>>> origin/main
