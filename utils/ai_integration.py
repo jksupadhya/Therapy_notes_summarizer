@@ -26,14 +26,22 @@ functions will behave similarly to the previous offline-only helpers.
 from pathlib import Path
 import os
 import re
+import sys
 from collections import Counter
+from typing import Dict, Tuple
 import json
 import logging
 
 BASE = Path(__file__).resolve().parent
-_STOPWORDS = {
-    'the','and','is','in','to','of','a','that','it','on','for','with','as','are','was','were','be','this','have','has','had'
-}
+_STOPWORDS = set("""
+the and is in to of a an that it on for with as are was were be been being this these those have has had
+i me my we our you your he she they them their his her its im ive youre dont didnt cant wont isnt thats
+what which who when where why how all any both each few more most other some such no nor not only own same
+so than too very can will just should could would may might must shall do does did doing get got go going
+also about into over after before again then there here out up down off now well yeah yes okay ok really
+like know think feel felt said say tell let lets one two thing things something way much many lot bit
+therapist client patient doctor dr clinician session today week time good right sure kind maybe
+""".split())
 
 log = logging.getLogger(__name__)
 
@@ -154,10 +162,21 @@ HARD_CODED_DEPLOYMENT = os.getenv('AZURE_OPENAI_DEPLOYMENT', 'gpt-4.1-mini')
 HARD_CODED_EMBEDDING_DEPLOYMENT = os.getenv('AZURE_OPENAI_EMBEDDING_DEPLOYMENT', 'text-embedding-3-small')
 
 
+def cloud_llm_enabled() -> bool:
+    """Cloud LLMs stay off unless USE_CLOUD_LLM=true. When off, API keys in .env are ignored
+    and everything runs on the local models."""
+    return os.getenv('USE_CLOUD_LLM', 'false').strip().lower() in ('1', 'true', 'yes')
+
+
 def _has_azure_config() -> bool:
-    return bool(
+    return cloud_llm_enabled() and bool(
         os.getenv('AZURE_OPENAI_ENDPOINT') and os.getenv('AZURE_OPENAI_KEY')
     )
+
+
+def _openai_key():
+    """The OpenAI key, or None while cloud LLMs are off."""
+    return os.getenv('OPENAI_API_KEY') if cloud_llm_enabled() else None
 
 
 def validate_api_key() -> bool:
@@ -186,9 +205,9 @@ def _call_llm(system_prompt: str, user_message: str, max_tokens: int = 256) -> s
         except Exception:
             log.exception('_call_llm Azure failed')
 
-    if OPENAI_PY_PACKAGE and os.getenv('OPENAI_API_KEY'):
+    if OPENAI_PY_PACKAGE and _openai_key():
         try:
-            openai_fallback.api_key = os.getenv('OPENAI_API_KEY')
+            openai_fallback.api_key = _openai_key()
             resp = openai_fallback.Completion.create(
                 model=os.getenv('OPENAI_MODEL', 'gpt-4'),
                 prompt=system_prompt + '\n\n' + user_message,
@@ -247,18 +266,24 @@ def transcribe_audio(audio_file_path: str) -> str:
     if not p.exists():
         return f"[Transcription error]: Audio file not found at {audio_file_path}"
 
-    # 1. Primary: High-Accuracy Offline Faster-Whisper (State of the Art, 100% Local & Free)
+    # 1. Primary: offline faster-whisper + speaker roles (voice clustering + trained text model)
+    labeler = _role_labeler()
+    if labeler is not None:
+        try:
+            labelled, info = labeler.label_audio(str(p), _whisper_model())
+            if labelled.strip():
+                log.info("Faster-Whisper + speaker roles: %s", info)
+                return labelled
+        except Exception as diar_err:
+            log.warning("Speaker-role transcription failed, using plain Whisper: %s", diar_err)
+
     try:
-        from faster_whisper import WhisperModel
-        model_size = os.getenv("WHISPER_MODEL_SIZE", "base")
-        download_online = os.getenv("WHISPER_DOWNLOAD_ONLINE", "false").lower() == "true"
-        whisper_model = WhisperModel(model_size, device="cpu", compute_type="int8", local_files_only=not download_online)
-        segments, info = whisper_model.transcribe(str(p), beam_size=5)
+        segments, info = _whisper_model().transcribe(str(p), beam_size=5)
         text_parts = [segment.text.strip() for segment in segments if segment.text.strip()]
         if text_parts:
             full_text = " ".join(text_parts)
             log.info(f"Faster-Whisper successfully transcribed audio ({len(full_text)} chars, lang={info.language})")
-            return full_text
+            return _label_text(full_text)
     except Exception as fw_err:
         log.warning(f"faster-whisper offline transcription skipped or error: {fw_err}")
 
@@ -284,7 +309,7 @@ def transcribe_audio(audio_file_path: str) -> str:
                 try:
                     text = recognizer.recognize_google(audio_data, language=os.getenv("SPEECH_LANGUAGE", "en-IN"))
                     if text:
-                        return text
+                        return _label_text(text)
                 except sr.UnknownValueError:
                     log.warning("SpeechRecognition: Audio was unintelligible or silent")
                 except sr.RequestError as req_err:
@@ -292,7 +317,7 @@ def transcribe_audio(audio_file_path: str) -> str:
                     try:
                         text = recognizer.recognize_sphinx(audio_data)
                         if text:
-                            return text
+                            return _label_text(text)
                     except Exception:
                         pass
         finally:
@@ -315,30 +340,68 @@ def transcribe_audio(audio_file_path: str) -> str:
             recognizer = speechsdk.SpeechRecognizer(speech_config=speech_config, audio_config=audio_config)
             result = recognizer.recognize_once()
             if result.reason == speechsdk.ResultReason.RecognizedSpeech:
-                return result.text
+                return _label_text(result.text)
             else:
                 log.warning('Azure Speech recognition failed: %s', result.reason)
     except Exception:
         log.exception('Azure Speech runtime error')
 
-    # 3. Fallback: check for matching transcript file by stem, in samples/, or repo root
-    stem_txt = p.with_suffix('.txt')
-    if stem_txt.exists():
-        return stem_txt.read_text(encoding='utf-8')
-    sample_match = BASE.parent / 'samples' / f"{p.stem}.txt"
-    if sample_match.exists():
-        return sample_match.read_text(encoding='utf-8')
-    sample_default = BASE.parent / 'samples' / 'sample_transcript.txt'
-    if sample_default.exists():
-        return sample_default.read_text(encoding='utf-8')
-    fallback = BASE.parent / 'transcript.txt'
-    if fallback.exists():
-        return fallback.read_text(encoding='utf-8')
-
-    return (
-        "[Transcription completed]\n"
-        "Audio processed through SpeechRecognition library."
+    # Never substitute another transcript: a clinician must not get someone else's session.
+    raise TranscriptionError(
+        "This audio could not be transcribed. Install faster-whisper (pip install faster-whisper) "
+        "for offline transcription, or set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env."
     )
+
+
+class TranscriptionError(RuntimeError):
+    """No transcription engine could turn the audio into text."""
+
+
+_whisper = None
+
+
+def _whisper_model():
+    global _whisper
+    if _whisper is None:
+        from faster_whisper import WhisperModel
+        _whisper = WhisperModel(
+            os.getenv("WHISPER_MODEL_SIZE", "base"), device="cpu", compute_type="int8",
+            local_files_only=os.getenv("WHISPER_DOWNLOAD_ONLINE", "false").lower() != "true",
+        )
+    return _whisper
+
+
+_labeler_import_tried = False
+_get_role_labeler = None
+
+
+def _role_labeler():
+    """Current ml/speaker_roles.RoleLabeler (singleton, hot-swapped after retraining);
+    None if the module can't be imported."""
+    global _labeler_import_tried, _get_role_labeler
+    if not _labeler_import_tried:
+        _labeler_import_tried = True
+        try:
+            root = str(Path(__file__).resolve().parent.parent)
+            if root not in sys.path:
+                sys.path.insert(0, root)
+            from ml.speaker_roles import get_role_labeler
+            _get_role_labeler = get_role_labeler
+        except Exception as e:
+            log.warning("Speaker-role labelling unavailable: %s", e)
+    return _get_role_labeler() if _get_role_labeler else None
+
+
+def _label_text(text: str) -> str:
+    """Add Therapist:/Client: labels to a plain transcript (text-only model, no audio)."""
+    labeler = _role_labeler()
+    if labeler is None or not text:
+        return text
+    try:
+        return labeler.label_text(text)
+    except Exception as e:
+        log.warning("Speaker-role text labelling failed: %s", e)
+        return text
 
 
 def _split_sentences(text: str):
@@ -361,8 +424,8 @@ def create_embedding(text: str):
         return resp.data[0].embedding
 
     # Fallback to openai package if available and configured
-    if OPENAI_PY_PACKAGE and os.getenv('OPENAI_API_KEY'):
-        openai_fallback.api_key = os.getenv('OPENAI_API_KEY')
+    if OPENAI_PY_PACKAGE and _openai_key():
+        openai_fallback.api_key = _openai_key()
         model = os.getenv('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small')
         resp = openai_fallback.Embedding.create(model=model, input=text)
         return resp['data'][0]['embedding']
@@ -390,8 +453,8 @@ def generate_summary(transcript: str, summary_type: str = 'comprehensive') -> st
                 return text.strip()
 
             # Fallback to the openai package
-            if OPENAI_PY_PACKAGE and os.getenv('OPENAI_API_KEY'):
-                openai_fallback.api_key = os.getenv('OPENAI_API_KEY')
+            if OPENAI_PY_PACKAGE and _openai_key():
+                openai_fallback.api_key = _openai_key()
                 prompt = PROMPT_SUMMARY + transcript
                 resp = openai_fallback.Completion.create(model=os.getenv('OPENAI_MODEL', 'gpt-4'), prompt=prompt, max_tokens=512)
                 text = resp.choices[0].text if resp.choices else ''
@@ -399,19 +462,21 @@ def generate_summary(transcript: str, summary_type: str = 'comprehensive') -> st
         except Exception:
             log.exception('OpenAI summary failed, falling back')
 
-    # Offline heuristic fallback (kept from previous implementation)
-    sents = _split_sentences(transcript)
-    overview = ' '.join(sents[:3]) if sents else transcript[:400]
+    # Offline heuristic fallback: strip "[00:01:02] Therapist:" prefixes before analysing
+    plain = re.sub(r'(?m)^\s*(?:\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s*)?(?:[A-Z][a-z]+\.?\s*)?[A-Za-z]+:\s*', '', transcript)
+    sents = _split_sentences(plain)
+    overview = ' '.join(sents[:3]) if sents else plain[:400]
 
-    words = re.findall(r"\w+", transcript.lower())
-    words = [w for w in words if w not in _STOPWORDS and len(w) > 2]
+    words = re.findall(r"[a-z']+", plain.lower())
+    words = [w.replace("'", "") for w in words]
+    words = [w for w in words if w not in _STOPWORDS and len(w) > 3]
     freq = Counter(words)
     topics = ', '.join([w for w, _ in freq.most_common(5)])
 
     emotions = [w for w in ['anxious','anxiety','depressed','sad','angry','frustrated','happy','hopeful','stressed'] if w in transcript.lower()]
 
     actions = []
-    for line in transcript.splitlines():
+    for line in plain.splitlines():
         if any(k in line.lower() for k in ('homework','task','practice','action','to do')):
             actions.append(line.strip())
     if not actions:
@@ -520,8 +585,8 @@ def summarize_soap(transcript: str) -> str:
 
     # Try local High-Accuracy ML Model (Trained on MTS-Dialog benchmark)
     try:
-        from ml.inference import MLClinicalSummarizer
-        ml_summarizer = MLClinicalSummarizer()
+        from ml.inference import get_summarizer
+        ml_summarizer = get_summarizer()
         if ml_summarizer.is_ready():
             res = ml_summarizer.summarize_to_soap(transcript)
             return res["soap_note"]
@@ -598,8 +663,8 @@ def summarize_birp(transcript: str) -> str:
 
     # Try local High-Accuracy ML Model (Trained on MTS-Dialog benchmark)
     try:
-        from ml.inference import MLClinicalSummarizer
-        ml_summarizer = MLClinicalSummarizer()
+        from ml.inference import get_summarizer
+        ml_summarizer = get_summarizer()
         if ml_summarizer.is_ready():
             res = ml_summarizer.summarize_to_birp(transcript)
             return res["birp_note"]
@@ -661,8 +726,8 @@ def summarize_combined_soap_birp(transcript: str) -> str:
         return 'No transcript available.'
 
     try:
-        from ml.inference import MLClinicalSummarizer
-        ml_summarizer = MLClinicalSummarizer()
+        from ml.inference import get_summarizer
+        ml_summarizer = get_summarizer()
         if ml_summarizer.is_ready():
             res = ml_summarizer.summarize_combined(transcript)
             return res["clinical_note"]
@@ -700,7 +765,7 @@ def summarize_lab_report(report_text: str) -> str:
         except Exception:
             log.exception('Azure lab report summarization failed; falling back')
 
-    # Offline heuristic fallback — extract abnormal markers and present structured output
+    # Offline fallback: pick out abnormal values and list them
     lines = [l.strip() for l in report_text.splitlines() if l.strip()]
 
     # Detect abnormal lines: contain H, L, HIGH, LOW, CRITICAL, *, or ranges like "3.5 H"
@@ -741,18 +806,18 @@ def summarize_lab_report(report_text: str) -> str:
 # Structured keyword taxonomy for offline detection
 _RISK_PATTERNS = [
     # (regex_pattern, category, severity)
-    # CRITICAL — immediate safety concerns
+    # Critical: immediate safety concerns
     (r'\b(suicid(al|e)|kill(ing)?\s+(my)?self|end(ing)?\s+(my\s+)?life|don\'t\s+want\s+to\s+(be\s+)?alive|want(ing)?\s+to\s+die|thoughts?\s+of\s+death)\b', 'Suicidal Ideation', 'critical'),
     (r'\b(homicid(al|e)|want(ing)?\s+to\s+(hurt|kill|harm)\s+(someone|others?|them|him|her)|hurt(ing)?\s+(someone|others?|them|him|her))\b', 'Homicidal Ideation', 'critical'),
     (r'\b(self[- ]?(harm|injur|mutilat|cut(ting)?|burn(ing)?|wound|hurt(ing)?)|cut(ting)?\s+(my)?self|hurt(ing)?\s+(my)?self|injur(e|ing|ed)\s+(my)?self)\b', 'Active Self-Harm', 'critical'),
     (r'\b(overdos(e|ing|ed)|took\s+too\s+many\s+(pills|meds|medication)|take\s+all\s+my\s+(pills|medication)|poisoning\s+myself)\b', 'Overdose Risk', 'critical'),
-    # HIGH — significant risk indicators
+    # High: significant risk
     (r'\b(hopeless(ness)?|worthless(ness)?|no\s+(reason|point)\s+to\s+(live|go\s+on)|life\s+(is\s+)?not\s+worth|give(n)?\s+up\s+on\s+(life|living)|better\s+off\s+dead|better\s+off\s+without\s+me)\b', 'Hopelessness', 'high'),
     (r'\b(passive\s+(suicidal|death)|wish(ing)?\s+(I\s+was|to\s+be)\s+dead|wouldn\'t\s+(mind|care)\s+if\s+I\s+died|wish(ing)?\s+(I\s+)?wasn\'t\s+here)\b', 'Passive Suicidal Ideation', 'high'),
     (r'\b(self[- ]?medic(at|ing)|drinking\s+to\s+(cope|numb|forget|deal)|using\s+(drugs?|substances?)\s+to\s+(cope|deal))\b', 'Substance Use (Coping)', 'high'),
     (r'\b(abus(e|ing|ed)\s+(alcohol|drugs?|substances?)|alcohol\s+abus|drug\s+abus|substance\s+abus)\b', 'Substance Abuse', 'high'),
     (r'\b(plan(ning)?\s+to\s+(harm|hurt|kill)|have\s+a\s+plan|access\s+to\s+(guns?|weapons?|pills|medication))\b', 'Safety Plan Concern', 'high'),
-    # MODERATE — elevated but non-immediate risk
+    # Moderate: raised but not immediate
     (r'\b(history\s+of\s+self[- ]?harm|previous\s+(attempts?|overdose|self[- ]?harm)|past\s+(suicidal|attempts?|overdose))\b', 'History of Self-Harm', 'moderate'),
     (r'\b(trauma|PTSD|flashback|dissociat|trigger(ed|ing)?|intrusive\s+(thoughts?|memories?))\b', 'Trauma Response', 'moderate'),
     (r'\b(eating\s+disorder|restrict(ing)?\s+(eating|food)|binge|purge|starving|not\s+eating)\b', 'Eating Disorder Risk', 'moderate'),
@@ -791,7 +856,7 @@ def detect_risk_flags(transcript: str) -> list:
         return []
 
     # Try LLM-based detection first (more nuanced)
-    if validate_api_key() or (OPENAI_PY_PACKAGE and os.getenv('OPENAI_API_KEY')):
+    if validate_api_key() or (OPENAI_PY_PACKAGE and _openai_key()):
         try:
             system = (
                 "You are a clinical safety AI. Return ONLY valid JSON — no markdown, no explanation.\n"
@@ -838,7 +903,7 @@ def detect_risk_flags(transcript: str) -> list:
 
             # Trim to the sentence boundary if possible
             for boundary in ('.', '!', '?', '\n'):
-                lb = context_snippet.rfind(boundary, 0, 80)
+                lb = context_snippet.rfind(boundary, 0, start - ctx_start)  # only look before the match
                 if lb > 0:
                     context_snippet = context_snippet[lb + 1:].strip()
                     break
@@ -1070,7 +1135,7 @@ def extract_medications(text: str, source: str = 'transcript') -> list:
         return []
 
     # Try LLM first
-    if validate_api_key() or (OPENAI_PY_PACKAGE and os.getenv('OPENAI_API_KEY')):
+    if validate_api_key() or (OPENAI_PY_PACKAGE and _openai_key()):
         try:
             system = (
                 "You are a clinical pharmacist AI. Return ONLY valid JSON — no markdown, no explanation.\n"
@@ -1089,122 +1154,315 @@ def extract_medications(text: str, source: str = 'transcript') -> list:
         except Exception:
             log.exception('LLM medication extraction failed; falling back to patterns')
 
-    # Offline regex fallback
-    meds = {}  # name_lower -> dict (deduplicate)
+    return _extract_medications_offline(text, source)
 
-    for match in _MED_KEYWORDS.finditer(text):
-        name_matched = match.group(0)
 
-        # Extract surrounding context (120 chars each side)
-        ctx_start = max(0, match.start() - 120)
-        ctx_end = min(len(text), match.end() + 120)
-        surrounding = text[ctx_start:ctx_end]
-        surrounding_lower = surrounding.lower()
+# Offline extraction
+# Canonical names: speech-recognition misspellings and brands -> one generic key, so
+# "Benzana-tate" is saved as Benzonatate and "Vomikind-MD" / "Vomikind-MD 4" / "ondansetron"
+# are one prescription, not three.
+_MED_CANON = {
+    'benzana-tate': ('benzonatate', 'Benzonatate'), 'benzonatate': ('benzonatate', 'Benzonatate'),
+    'tessalon': ('benzonatate', 'Benzonatate (Tessalon)'),
+    'albutarol': ('albuterol', 'Albuterol'), 'albuterol': ('albuterol', 'Albuterol'),
+    'salbutamol': ('albuterol', 'Salbutamol (Albuterol)'), 'ventolin': ('albuterol', 'Ventolin (Albuterol)'),
+    'proair': ('albuterol', 'ProAir (Albuterol)'),
+    'aspirine': ('aspirin', 'Aspirin'), 'aspirin': ('aspirin', 'Aspirin'),
+    'dolo': ('paracetamol', 'Dolo (Paracetamol)'), 'dollo': ('paracetamol', 'Dolo (Paracetamol)'),
+    'paracetamol': ('paracetamol', 'Paracetamol'), 'crocin': ('paracetamol', 'Crocin (Paracetamol)'),
+    'calpol': ('paracetamol', 'Calpol (Paracetamol)'), 'panadol': ('paracetamol', 'Panadol (Paracetamol)'),
+    'pcm': ('paracetamol', 'Paracetamol'), 'tylenol': ('paracetamol', 'Tylenol (Acetaminophen)'),
+    'acetaminophen': ('paracetamol', 'Acetaminophen'),
+    'vomikind': ('ondansetron', 'Vomikind (Ondansetron)'), 'ondansetron': ('ondansetron', 'Ondansetron'),
+    'emset': ('ondansetron', 'Emset (Ondansetron)'), 'ondem': ('ondansetron', 'Ondem (Ondansetron)'),
+    'zofran': ('ondansetron', 'Zofran (Ondansetron)'),
+    'zoloft': ('sertraline', 'Sertraline (Zoloft)'), 'sertraline': ('sertraline', 'Sertraline'),
+    'prozac': ('fluoxetine', 'Fluoxetine (Prozac)'), 'lexapro': ('escitalopram', 'Escitalopram (Lexapro)'),
+    'trazadone': ('trazodone', 'Trazodone'), 'trazodone': ('trazodone', 'Trazodone'),
+}
+# Brand names whose number is the product strength: "Dolo 650" = paracetamol 650 mg.
+_STRENGTH_BRANDS = {'dolo': 'mg', 'dollo': 'mg', 'vomikind': 'mg', 'pan': 'mg', 'emset': 'mg', 'ondem': 'mg'}
+_NUM_WORDS = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'eight': 8, 'ten': 10, 'twelve': 12}
+_DOSE_UNIT = re.compile(r'\b(\d+(?:\.\d+)?)\s*(mg|mcg|micrograms?|milligrams?|g|grams?|ml|units?|IU|%)(?![a-z])', re.I)
+_SPEAKER_LINE = re.compile(
+    r'^\s*(?:\[\d{1,2}:\d{2}(?::\d{2})?\]\s*)?(?:(?P<who>doctor|dr\.?|therapist|clinician|counsell?or|'
+    r'patient|client|pt)\s*:\s*)?(?P<text>.*)$', re.I)
+_PRESCRIBE_VERBS = re.compile(
+    r"\b(prescrib\w*|take|taking it|use|using|start(?:ing)?|give|giving|sending a prescription|"
+    r"continue|keep (?:taking|using)|apply|inhale|i(?:'ve| have) (?:prescribed|added|given)|adding)\b", re.I)
+_STOP_VERBS = re.compile(r"\b(stop(?:ped)?|discontinu\w*|no longer|quit|don'?t take|do not take|avoid|off of)\b", re.I)
+_REPORT_VERBS = re.compile(r"\b(i (?:took|take|am taking|'m taking|have been taking|was taking|used)|i'm on|i am on)\b", re.I)
 
-        # Look for dosage near the match
-        dosage = None
-        dosage_match = _MED_DOSAGE_PATTERN.search(surrounding)
-        if dosage_match:
-            if dosage_match.group(1):
-                val = dosage_match.group(1)
-                unit = dosage_match.group(2)
-                if unit.lower() in ('tab', 'tabs', 'tablet', 'tablets', 'table'):
-                    dosage = f"{val} mg ({unit})"
-                else:
-                    dosage = f"{val} {unit}"
-            elif dosage_match.group(3):
-                dosage = f"{dosage_match.group(3)} mg"
-            else:
-                dosage = dosage_match.group(0)
 
-        # Look for frequency
-        freq_match = _MED_FREQ_PATTERN.search(surrounding)
-        if freq_match:
-            raw_freq = freq_match.group(0)
-            if 'fever' in raw_freq.lower():
-                frequency = f"{raw_freq.capitalize()} (PRN / As needed)"
-            else:
-                frequency = raw_freq
-        elif 'when fever' in surrounding_lower or 'for fever' in surrounding_lower or 'fever comes' in surrounding_lower:
-            frequency = "When fever comes (PRN / As needed)"
-        else:
+def _canon_med(word: str) -> Tuple[str, str]:
+    w = word.lower()
+    for k, v in _MED_CANON.items():
+        if w.startswith(k):
+            return v
+    # stems in _MED_KEYWORDS that drop the final 'e' (sertralin, fluoxetin...) are matched as
+    # full words, so the word itself is already the right spelling
+    return w, word[:1].upper() + word[1:].lower()
+
+
+def _clean_med_text(s: str) -> str:
+    """Undo repeated phonetic-correction artefacts like 'PRN (PRN (as needed))'."""
+    s = re.sub(r'[‐-―−]', '-', s)  # non-breaking / unicode hyphens -> '-'
+    s = re.sub(r'(?:\(?\s*PRN\s*\(\s*)+as needed(?:\s*\)\s*\)?)+', 'PRN (as needed)', s, flags=re.I)
+    s = re.sub(r'(PRN \(as needed\)\s*)+', 'PRN (as needed) ', s)
+    s = re.sub(r'\(\s*\)', '', s)
+    return re.sub(r'\s{2,}', ' ', s).strip()
+
+
+def _extract_medications_offline(text: str, source: str) -> list:
+    """Pull drugs out of a transcript. Each drug's dose and frequency come from its own part of
+    the sentence, so "Dolo 650 and Vomikind" doesn't give Vomikind 650 mg."""
+    # 1. (speaker, sentence) units in order
+    units = []
+    for line in text.splitlines():
+        m = _SPEAKER_LINE.match(line)
+        if not m or not m.group('text').strip():
+            continue
+        who = (m.group('who') or '').lower()
+        spk = 'client' if who in ('patient', 'client', 'pt') else ('therapist' if who else None)
+        for sent in re.split(r'(?<=[.!?])\s+', _clean_med_text(m.group('text'))):
+            if sent.strip():
+                units.append((spk, sent.strip()))
+
+    meds: Dict[str, dict] = {}
+    for ui, (spk, sent) in enumerate(units):
+        hits = list(_MED_KEYWORDS.finditer(sent))
+        for hi, hit in enumerate(hits):
+            word = hit.group(0)
+            key, display = _canon_med(word)
+            end = hits[hi + 1].start() if hi + 1 < len(hits) else len(sent)
+            scope = sent[hit.start():end]           # this drug's own clause
+            whole = sent                             # for verbs (often before the name)
+            # follow-on sentences by the same speaker that name no other drug
+            follow = []
+            for spk2, s2 in units[ui + 1: ui + 3]:
+                if spk2 != spk or _MED_KEYWORDS.search(s2):
+                    break
+                follow.append(s2)
+            detail = " ".join([scope] + follow)
+
+            # dose: explicit unit in this drug's clause/follow-ons, else brand strength
+            # written right after the name ("Dolo 650", "Vomikind-MD 4")
+            dosage = None
+            dm = _DOSE_UNIT.search(detail)
+            if dm:
+                unit = dm.group(2).lower()
+                unit = {'milligram': 'mg', 'milligrams': 'mg', 'microgram': 'mcg', 'micrograms': 'mcg',
+                        'gram': 'g', 'grams': 'g'}.get(unit, unit)
+                dosage = f"{dm.group(1)} {unit}"
+            stem = next((b for b in _STRENGTH_BRANDS if word.lower().startswith(b)), None)
+            sm = re.match(r'[\w-]*?(?:[\s-]*md)?[\s-]*(\d{1,4})\b', sent[hit.start():end], re.I)
+            has_md = bool(re.search(r'\bmd\b', scope, re.I))
+            generic = display.split('(')[-1].rstrip(')') if '(' in display else display
+            if stem and sm:
+                strength = sm.group(1)
+                dosage = dosage or f"{strength} {_STRENGTH_BRANDS[stem]}"
+                brand = word.split('-')[0].capitalize()
+                display = f"{brand}{'-MD' if has_md else ''} {strength} ({generic})"
+            elif stem and has_md:
+                display = f"{word.split('-')[0].capitalize()}-MD ({generic})"
+
+            if not dosage:  # inhalers: "one to two puffs" -> "1-2 puffs"
+                pm = re.search(r'\b(one|two|three|four|\d)(?:\s*(?:to|-)\s*(one|two|three|four|\d))?\s+puffs?\b', detail, re.I)
+                if pm:
+                    n = lambda x: str(_NUM_WORDS.get(x.lower(), x))
+                    dosage = n(pm.group(1)) + (f"-{n(pm.group(2))}" if pm.group(2) else "") + " puff" + \
+                        ("s" if pm.group(2) or n(pm.group(1)) != "1" else "")
+
+            fm = _MED_FREQ_PATTERN.search(detail)
             frequency = None
+            if fm:
+                tail = re.match(r'\s*(a day|per day|daily|a week|at night|at bedtime|after (?:food|meals)|before (?:food|meals|bed)|as needed)\b',
+                                detail[fm.end():], re.I)
+                f = fm.group(0) + (tail.group(0) if tail else '')
+                frequency = f[:1].upper() + f[1:]
+                if re.search(r'\b(fever|pain|headache|vomiting|nausea|needed|prn|sos)\b', f, re.I):
+                    frequency += ' (PRN / as needed)' if 'prn' not in f.lower() and 'needed' not in f.lower() else ''
+            route = None
+            if re.search(r'\binhal\w*|\bpuffs?\b', detail, re.I):
+                route = 'Inhaled'
+            elif re.search(r'\b(tablet|tab|capsule|pill)s?\b', detail, re.I):
+                route = 'Oral'
+            elif re.search(r'\b(syrup|liquid)\b', detail, re.I):
+                route = 'Oral (syrup)'
+            elif re.search(r'\b(cream|ointment|gel)\b', detail, re.I):
+                route = 'Topical'
 
-        # Look for route
-        route_match = _MED_ROUTE_PATTERN.search(surrounding)
-        if route_match:
-            route = route_match.group(0).capitalize()
-        elif re.search(r'\b(tablet|table|tab|capsule|pill)\b', surrounding_lower):
-            route = "Oral (Tablet)"
-        elif re.search(r'\b(syrup|liquid|drops?)\b', surrounding_lower):
-            route = "Oral (Syrup)"
-        else:
-            route = "Oral"
-
-        # Determine status from context words
-        status = 'mentioned'
-        if any(w in surrounding_lower for w in ('started', 'beginning', 'new', 'prescribed', 'starting', 'give', 'given', 'take', 'have to take')):
-            status = 'new'
-        elif any(w in surrounding_lower for w in ('stopped', 'discontinued', 'off of', 'no longer', 'quit')):
-            status = 'discontinued'
-        elif any(w in surrounding_lower for w in ('taking', 'on', 'currently', 'still', 'continue')):
-            status = 'current'
-
-        # Standardize and normalize medicine name
-        name_lower = name_matched.lower()
-        if 'vomikind' in name_lower:
-            if '4' in surrounding:
-                name_raw = "Vomikind-MD 4 (Ondansetron)"
-            elif 'md' in surrounding_lower:
-                name_raw = "Vomikind-MD (Ondansetron)"
+            # status from who said it and how
+            if _STOP_VERBS.search(whole):
+                status = 'discontinued'
+            elif spk == 'client' or _REPORT_VERBS.search(whole):
+                status = 'current' if spk == 'client' else 'mentioned'
+            elif _PRESCRIBE_VERBS.search(whole) and spk != 'client':
+                status = 'new'
             else:
-                name_raw = "Vomikind (Ondansetron)"
-            name_key = "vomikind"
-        elif 'ondansetron' in name_lower or 'emset' in name_lower or 'ondem' in name_lower:
-            name_raw = f"{name_matched.capitalize()} (Antiemetic)"
-            name_key = "ondansetron"
-        elif 'dolo' in name_lower or 'dollo' in name_lower:
-            name_raw = "Dolo 650 (Paracetamol)" if ("650" in surrounding) else "Dolo (Paracetamol)"
-            name_key = "dolo"
-        elif 'aspirin' in name_lower or 'aspirine' in name_lower:
-            name_raw = "Aspirin"
-            name_key = "aspirin"
-        elif 'paracetamol' in name_lower or 'crocin' in name_lower or 'calpol' in name_lower or 'combiflam' in name_lower or 'pcm' in name_lower:
-            name_raw = f"{name_matched.capitalize()} (Paracetamol)"
-            name_key = "paracetamol"
-        else:
-            name_raw = name_matched.capitalize()
-            name_key = name_lower.rstrip('se')
+                status = 'mentioned'
 
-        # Find category
-        category = 'Medication'
-        for key, cat in _MED_CATEGORY_MAP.items():
-            if key in name_lower:
-                category = cat
-                break
+            # instructions: the clinician's own words for this drug, whole sentences only
+            instr_sents = [sent] + follow
+            instructions = " ".join(instr_sents)
+            if len(instructions) > 300:
+                instructions = sent if len(sent) <= 300 else sent[:sent.rfind(' ', 0, 297)] + '...'
 
-        if name_key not in meds:
-            meds[name_key] = {
-                'name': name_raw,
-                'dosage': dosage,
-                'frequency': frequency,
-                'route': route,
-                'category': category,
-                'status': status,
-                'context': surrounding.strip()[:200],
-                'notes': None,
-                'source': source,
-            }
-        else:
-            existing = meds[name_key]
-            if not existing['dosage'] and dosage:
-                existing['dosage'] = dosage
-            if not existing['frequency'] and frequency:
-                existing['frequency'] = frequency
-            if not existing['route'] and route:
-                existing['route'] = route
-            if status != 'mentioned':
-                existing['status'] = status
-
+            category = next((c for k, c in _MED_CATEGORY_MAP.items() if k in word.lower()), 'Medication')
+            entry = {'name': display, 'key': key, 'dosage': dosage, 'frequency': frequency, 'route': route,
+                     'category': category, 'status': status, 'speaker': spk, 'context': instructions,
+                     'notes': None, 'source': source}
+            prev = meds.get(key)
+            if prev is None:
+                meds[key] = entry
+                continue
+            # merge repeated mentions: keep most specific name/dose; prescriber's status wins
+            for f2 in ('dosage', 'frequency', 'route'):
+                if not prev[f2] and entry[f2]:
+                    prev[f2] = entry[f2]
+            if len(entry['name']) > len(prev['name']) and re.search(r'\d', entry['name']):
+                prev['name'] = entry['name']
+            rank = {'mentioned': 0, 'current': 1, 'new': 2, 'discontinued': 3}
+            if rank[entry['status']] > rank[prev['status']]:
+                prev['status'] = entry['status']
+                prev['speaker'] = entry['speaker']
+                prev['context'] = entry['context']
     return list(meds.values())
+
+
+# Homework extraction
+_HW_CUE = re.compile(
+    r"\b(homework|assignment|action items?|for (?:this|the next|the coming) week|this week|"
+    r"between (?:now and|sessions)|before (?:our|the) next (?:session|visit|appointment)|"
+    r"i(?:'d| would) like you to|i want you to|i(?:'d)? (?:recommend|suggest|encourage)|"
+    r"try to|try (?:doing|practi[cs]ing|adding|using|keeping)|keep (?:a|your|up|doing|practi[cs]ing)|"
+    r"practi[cs]e|continue (?:the|your|with|doing|practi[cs]ing)|make sure (?:you|to)|"
+    r"let(?:'s| us) (?:focus on|continue|add|start|try|keep)|"
+    r"every (?:morning|night|evening|day)|daily|each (?:day|morning|night)|twice a day|"
+    r"journal\w*|thought records?|diary|log)\b", re.I)
+_HW_LEAD = re.compile(
+    r"^(?:(?:so|okay|ok|now|also|and|great|good|for (?:this|the next|the coming) week|this week|"
+    r"between now and (?:our|the) next (?:session|visit)|as (?:your )?homework|for homework),?\s+)*"
+    r"(?:i(?:'d| would) like you to|i want you to|i(?:'d)? (?:recommend|suggest|encourage you to)|"
+    r"(?:please\s+)?try to|let(?:'s| us)(?: focus on)?|you (?:should|need to|can)|make sure (?:you|to)|"
+    r"your homework (?:is|will be) to|the homework is to)?\s*", re.I)
+_HW_NOT = re.compile(
+    r"\b(schedul\w*|book\w*|follow[- ]?up|appointment|see you|next session|next visit|"
+    r"we will (?:monitor|check|review|continue)|i will|i'll)\b", re.I)
+_HW_VAGUE = re.compile(r"^(?:build on|work on|keep|continue|do|try|focus on)\s+(?:that|this|it|going)\.?$", re.I)
+_HW_CATEGORY = [
+    ("Mindfulness", r"\b(mindful\w*|meditat\w*|breath\w*|relax\w*|grounding|yoga)\b"),
+    ("Sleep", r"\b(sleep\w*|bedtime|insomnia|screen[- ]free|caffeine)\b"),
+    ("CBT Exercise", r"\b(journal\w*|thought records?|diary|reflection\w*|reframe|distortion\w*|worksheet)\b"),
+    ("Social", r"\b(talk(?:ing)? (?:to|with)|speak\w* (?:openly )?(?:to|with)|call|reach out|friend|family|partner)\b"),
+    ("Behavioral", r"\b(walk\w*|exercise|activit\w*|routine|gym|run\w*|schedule (?:a|one) pleasant)\b"),
+]
+
+
+def _hw_category(t: str) -> str:
+    return next((c for c, rx in _HW_CATEGORY if re.search(rx, t, re.I)), "General")
+
+
+def _hw_tidy(s: str) -> str:
+    s = _HW_LEAD.sub("", s.strip()).strip(" ,.;:-")
+    s = re.sub(r"^(?:to|and|also)\s+", "", s, flags=re.I)
+    # drop a trailing scheduling / clinician clause: "... and schedule our next follow-up next week"
+    s = re.split(r",?\s+and\s+(?=(?:schedule|book|see|i will|we will)\b)", s, flags=re.I)[0]
+    # gerund lead -> instruction: "adding ten minutes ..." -> "Add ten minutes ...";
+    # noun phrases like "daily journaling" are left as they are
+    first, _, rest = s.partition(" ")
+    if first.lower().endswith("ing") and len(first) > 5 and rest:
+        w = first.lower()
+        stem = _HW_GERUNDS.get(w)
+        if stem is None:
+            stem = w[:-3]
+            if len(stem) > 2 and stem[-2:] in ("bb", "gg", "mm", "nn", "pp", "tt"):
+                stem = stem[:-1]          # running -> run, stopping -> stop (but adding -> add)
+        s = stem + " " + rest
+    return (s[:1].upper() + s[1:]).strip(" ,.") if s else s
+
+
+# verbs whose base form isn't just "-ing" removed
+_HW_GERUNDS = {
+    "practicing": "practice", "practising": "practise", "using": "use", "writing": "write", "taking": "take",
+    "making": "make", "scheduling": "schedule", "breathing": "breathe", "noticing": "notice",
+    "completing": "complete", "continuing": "continue", "sharing": "share", "reducing": "reduce",
+    "giving": "give", "having": "have", "leaving": "leave", "exercising": "exercise", "limiting": "limit",
+    "visiting": "visit", "listening": "listen", "meditating": "meditate", "challenging": "challenge",
+}
+
+
+def _hw_norm_tokens(s: str) -> set:
+    stop = {"the", "a", "an", "of", "to", "and", "your", "you", "every", "each", "minutes", "minute", "daily", "day"}
+    return {w for w in re.findall(r"[a-z]+", s.lower()) if w not in stop and len(w) > 2}
+
+
+def extract_homework(text: str) -> list:
+    """Find the homework the therapist gave in a session.
+    Only looks at therapist lines and skips questions, medication and scheduling."""
+    if not text or not text.strip():
+        return []
+    items: list = []
+    for line in text.splitlines():
+        m = _SPEAKER_LINE.match(line)
+        if not m or not m.group('text').strip():
+            continue
+        who = (m.group('who') or '').lower()
+        if who in ('patient', 'client', 'pt'):
+            continue
+        for sent in re.split(r'(?<=[.!?])\s+', m.group('text').strip()):
+            sent = sent.strip()
+            if not sent or sent.endswith('?') or not _HW_CUE.search(sent):
+                continue
+            if _MED_KEYWORDS.search(sent):          # medication instructions -> prescriptions
+                continue
+            # lists: "three action items, daily journaling, 10 minutes of ..., and speaking ..."
+            lm = re.search(r"\b(?:action items?|homework|tasks?|things?|goals?)\b\s*(?:are|is|:|,)\s*(.+)$", sent, re.I)
+            parts = []
+            if lm and ("," in lm.group(1) or " and " in lm.group(1)):
+                parts = [p for p in re.split(r",\s*(?:and\s+)?|\s+and\s+(?=[a-z0-9]+ing\b|\d|daily|weekly)", lm.group(1)) if p.strip()]
+            if not parts:
+                if _HW_NOT.search(sent) and not re.search(r"\band\b", sent):
+                    continue
+                parts = [sent]
+            # "start CBT thought journaling and diaphragmatic breathing" -> two tasks with the same verb
+            if len(parts) == 1:
+                vm = re.match(r"^(start|begin|practi[cs]e|try|continue|keep|do)\s+(.+?)\s+and\s+(.+?)[.!]?$",
+                              _hw_tidy(parts[0]), re.I)
+                if vm and all(1 <= len(x.split()) <= 4 and not re.search(r"\b(you|i|we|to)\b", x, re.I)
+                              for x in (vm.group(2), vm.group(3))):
+                    parts = [f"{vm.group(1)} {vm.group(2)}", f"{vm.group(1)} {vm.group(3)}"]
+            for p in parts:
+                title = _hw_tidy(p)
+                if not title or len(title.split()) < 2 or _HW_VAGUE.match(title) or _HW_NOT.fullmatch(title.lower()):
+                    continue
+                if _HW_NOT.search(title) and len(parts) == 1:
+                    continue
+                items.append({"title": title[:140], "description": sent if len(parts) > 1 or title != sent.rstrip('.') else "",
+                              "category": _hw_category(title), "context": sent})
+
+    # merge near-duplicates ("10 minutes of morning meditation" vs "adding 10 minutes of
+    # mindfulness meditation every morning"): keep the more specific wording
+    merged: list = []
+    for it in items:
+        tk = _hw_norm_tokens(it["title"])
+        dup = None
+        for ex in merged:
+            ek = _hw_norm_tokens(ex["title"])
+            if tk and ek and len(tk & ek) / min(len(tk), len(ek)) >= 0.6:
+                dup = ex
+                break
+        if dup is None:
+            merged.append(it)
+        elif len(it["title"]) > len(dup["title"]):
+            dup.update(it)
+    return merged
+
+
+def canonical_med_key(name: str) -> str:
+    """Generic key for de-duplicating stored prescriptions ('Vomikind-MD 4 (Ondansetron)' -> 'ondansetron')."""
+    m = _MED_KEYWORDS.search(name or '')
+    if m:
+        return _canon_med(m.group(0))[0]
+    return re.sub(r'[^a-z]', '', (name or '').lower())
 

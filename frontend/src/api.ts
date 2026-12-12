@@ -110,6 +110,9 @@ export interface PatientGoal {
   due_date: string;
   status: "pending" | "completed";
   created_at: string;
+  category?: string;
+  assigned_by?: string;
+  source?: "manual" | "session" | "sample";
 }
 
 export interface PatientMedication {
@@ -121,6 +124,23 @@ export interface PatientMedication {
   instructions: string;
   prescribed_by: string;
   created_at: string;
+}
+
+export interface PatientNote {
+  id?: string;
+  note_id: string;
+  patient_username: string;
+  patient_name: string;
+  therapist_username?: string;
+  title: string;
+  note_type: 'soap' | 'birp' | 'combined' | 'summary';
+  summary?: string;
+  soap?: string;
+  birp?: string;
+  combined_note?: string;
+  transcript?: string;
+  created_at: string;
+  updated_at?: string;
 }
 
 export interface Prescription {
@@ -209,23 +229,77 @@ export interface TransactionCreate {
   notes?: string;
 }
 
+/** Bearer header for staff-only endpoints (the token is stored by auth.tsx). */
+function staffAuthHeader(): Record<string, string> {
+  const token = localStorage.getItem("tns_token");
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function postJSON<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) {
-    let detail = `Request failed (${res.status})`;
-    try {
-      const data = await res.json();
-      if (data?.detail) detail = data.detail;
-    } catch {
-      /* ignore */
-    }
-    throw new Error(detail);
-  }
+  await throwIfFailed(res, "Request failed");
   return res.json() as Promise<T>;
+}
+
+/** Throw the server's own explanation (FastAPI `detail`) when a request fails. */
+async function throwIfFailed(res: Response, what: string) {
+  if (res.ok) return;
+  let detail = `${what} (${res.status})`;
+  // A 5xx with no JSON body comes from the dev proxy (backend down or still starting), not the API.
+  if (res.status >= 500) {
+    detail = `${what} (${res.status}). The server may be starting or unreachable - wait a few seconds and try again.`;
+  }
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === "string") detail = data.detail;
+  } catch {
+    /* body was not JSON */
+  }
+  throw new Error(detail);
+}
+
+export interface DoctorProfile {
+  title?: string;
+  specialty?: string;
+  qualifications?: string;
+  license_number?: string;
+  experience_years?: number;
+  clinic_name?: string;
+  phone?: string;
+  languages?: string;
+  working_hours?: string;
+  bio?: string;
+}
+
+export interface PatientDocument {
+  uploaded_by?: string;
+  id: string;
+  title: string;
+  filename: string;
+  content_type: string;
+  size: number;
+  category: string;
+  uploaded_at: string;
+}
+
+export interface PatientProfile {
+  age?: number;
+  date_of_birth?: string;
+  gender?: string;
+  phone?: string;
+  address?: string;
+  occupation?: string;
+  marital_status?: string;
+  blood_group?: string;
+  allergies?: string;
+  medical_conditions?: string;
+  emergency_contact_name?: string;
+  emergency_contact_phone?: string;
+  profile_note?: string;
 }
 
 export interface PatientSummary {
@@ -234,6 +308,8 @@ export interface PatientSummary {
   name: string;
   email: string;
   registered_at: string;
+  profile?: PatientProfile;
+  photo?: string;
   latest_checkin?: {
     mood_score: number;
     sleep_quality: string;
@@ -267,25 +343,122 @@ export const api = {
   },
 
   getSecurityLogs() {
-    return fetch("/api/security/audit-logs").then((r) => {
+    return fetch("/api/security/audit-logs", { headers: staffAuthHeader() }).then((r) => {
       if (!r.ok) throw new Error(`Failed to load security logs (${r.status})`);
       return r.json() as Promise<{ logs: Array<{ id: string; event_type: string; username: string; role: string; details: string; created_at: string }> }>;
     });
   },
 
   getAdminPatients() {
-    return fetch("/api/admin/patients").then((r) => {
+    return fetch("/api/admin/patients", { headers: staffAuthHeader() }).then((r) => {
       if (!r.ok) throw new Error(`Failed to load patients (${r.status})`);
       return r.json() as Promise<{ patients: PatientSummary[] }>;
     });
   },
 
-  register(data: { username: string; password: string; name: string; role: "therapist" | "patient"; email?: string }) {
+  register(data: { username: string; password: string; name: string; role: "therapist" | "patient"; email?: string; profile?: PatientProfile }) {
     return postJSON<AuthResponse>("/api/register", data);
   },
 
+  async updatePatientProfile(username: string, profile: PatientProfile) {
+    const res = await fetch(`/api/patients/${encodeURIComponent(username)}/profile`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(profile),
+    });
+    await throwIfFailed(res, "Failed to update patient profile");
+    return res.json() as Promise<{ username: string; profile: PatientProfile; age: number | null }>;
+  },
+
+  /** The signed-in patient's own profile (identified by their token, not a username). */
+  async getMyProfile(token: string) {
+    const res = await fetch("/api/patient/profile", { headers: { Authorization: `Bearer ${token}` } });
+    await throwIfFailed(res, "Failed to load your profile");
+    return res.json() as Promise<{ username: string; name: string; email: string; profile: PatientProfile; photo?: string; age: number | null }>;
+  },
+
+  async getMyDocuments(token: string) {
+    const res = await fetch("/api/patient/documents", { headers: { Authorization: `Bearer ${token}` } });
+    await throwIfFailed(res, "Failed to load your documents");
+    return (await res.json()).documents as PatientDocument[];
+  },
+
+  /** Clinician: lab reports a patient has uploaded. */
+  async getPatientDocuments(token: string, username: string) {
+    const res = await fetch(`/api/patients/${encodeURIComponent(username)}/documents`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await throwIfFailed(res, "Failed to load documents");
+    return (await res.json()).documents as PatientDocument[];
+  },
+
+  /** Clinician: upload a lab report to a patient's profile. */
+  async uploadPatientDocument(token: string, username: string, file: File, title: string) {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("title", title);
+    const res = await fetch(`/api/patients/${encodeURIComponent(username)}/documents`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+    await throwIfFailed(res, "Failed to upload the document");
+    return res.json() as Promise<PatientDocument>;
+  },
+
+  async deletePatientDocument(token: string, username: string, id: string) {
+    const res = await fetch(`/api/patients/${encodeURIComponent(username)}/documents/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await throwIfFailed(res, "Failed to delete the document");
+  },
+
+  /** Fetch a document's bytes (auth header required, so it can't be a plain link). */
+  async fetchDocumentBlob(token: string, url: string) {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    await throwIfFailed(res, "Failed to open the document");
+    return res.blob();
+  },
+
+  async updateMyPhoto(token: string, photo: string) {
+    const res = await fetch("/api/me/photo", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ photo }),
+    });
+    await throwIfFailed(res, "Failed to save your photo");
+    return res.json() as Promise<{ username: string; photo: string }>;
+  },
+
+  async updateMyProfile(token: string, profile: PatientProfile) {
+    const res = await fetch("/api/patient/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(profile),
+    });
+    await throwIfFailed(res, "Failed to save your profile");
+    return res.json() as Promise<{ username: string; profile: PatientProfile; age: number | null }>;
+  },
+
+  async getMyDoctorProfile(token: string) {
+    const res = await fetch("/api/doctor/profile", { headers: { Authorization: `Bearer ${token}` } });
+    await throwIfFailed(res, "Failed to load your profile");
+    return res.json() as Promise<{ username: string; name: string; email: string; photo: string; profile: DoctorProfile }>;
+  },
+
+  async updateMyDoctorProfile(token: string, profile: DoctorProfile) {
+    const res = await fetch("/api/doctor/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(profile),
+    });
+    await throwIfFailed(res, "Failed to save your profile");
+    return res.json() as Promise<{ username: string; profile: DoctorProfile }>;
+  },
+
   forgotPassword(identifier: string) {
-    return postJSON<{ success: boolean; username: string; masked_email: string; code: string; message: string }>("/api/auth/forgot-password", { identifier });
+    return postJSON<{ success: boolean; username: string; masked_email: string; code?: string; message: string }>("/api/auth/forgot-password", { identifier });
   },
 
   resetPassword(identifier: string, code: string, new_password: string) {
@@ -300,7 +473,7 @@ export const api = {
     const form = new FormData();
     form.append("file", file);
     const res = await fetch("/api/transcribe", { method: "POST", body: form });
-    if (!res.ok) throw new Error(`Transcription failed (${res.status})`);
+    await throwIfFailed(res, "Transcription failed");
     return res.json() as Promise<{ transcript: string; filename: string; transcript_id: string | null }>;
   },
 
@@ -308,7 +481,7 @@ export const api = {
     const form = new FormData();
     form.append("text", text);
     const res = await fetch("/api/ingest", { method: "POST", body: form });
-    if (!res.ok) throw new Error(`Ingest failed (${res.status})`);
+    await throwIfFailed(res, "Ingest failed");
     return res.json() as Promise<{ transcript_id: string | null }>;
   },
 
@@ -385,6 +558,11 @@ export const api = {
     return postJSON<{ suggestion: string }>("/api/note-assist", data);
   },
 
+  /** Clinician corrected who spoke a line; backend saves it and retrains the speaker-role model. */
+  speakerRoleFeedback(text: string, role: "therapist" | "client") {
+    return postJSON<{ status: string }>("/api/ml/speaker-roles/feedback", { text, role });
+  },
+
   riskFlags(transcript: string) {
     return postJSON<RiskFlagsResult>("/api/risk-flags", { transcript });
   },
@@ -432,6 +610,34 @@ export const api = {
 
   togglePatientGoal(goalId: string, username: string) {
     return postJSON<PatientGoal>(`/api/patient/goals/${goalId}/toggle?username=${encodeURIComponent(username)}`, {});
+  },
+
+  /** Who is speaking on each line: written labels are kept, unlabelled lines come from the role model. */
+  labelSpeakers(text: string) {
+    return postJSON<{
+      lines: { offset: string | null; role: "Therapist" | "Client"; text: string; source: "label" | "model" }[];
+      model_labelled: number;
+    }>("/api/ml/speaker-roles/label", { text });
+  },
+
+  /** Therapist assigns a homework item to a patient. */
+  addPatientGoal(data: { username: string; title: string; description?: string; due_date?: string; assigned_by?: string }) {
+    return postJSON<PatientGoal>("/api/patient/goals", data);
+  },
+
+  async deletePatientGoal(goalId: string) {
+    const res = await fetch(`/api/patient/goals/${encodeURIComponent(goalId)}`, { method: "DELETE" });
+    await throwIfFailed(res, "Failed to remove homework");
+    return res.json() as Promise<{ deleted: string }>;
+  },
+
+  /** Add homework the therapist gave in a session transcript to the patient's list. */
+  autoAssignHomework(transcript: string, patient_username: string, therapist_name?: string) {
+    return postJSON<{ assigned: PatientGoal[]; count: number }>("/api/homework/auto-assign", {
+      transcript,
+      patient_username,
+      therapist_name,
+    });
   },
 
   getPatientMedications(username: string) {
@@ -570,6 +776,45 @@ export const api = {
         throw new Error(detail);
       }
       return r.json() as Promise<Transaction>;
+    });
+  },
+
+  getPatientNotes(patientUsername?: string) {
+    const q = patientUsername ? `?patient_username=${encodeURIComponent(patientUsername)}` : "";
+    return fetch(`/api/patient-notes${q}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load patient notes (${r.status})`);
+      return r.json() as Promise<{ notes: PatientNote[] }>;
+    });
+  },
+
+  getPatientNote(noteId: string) {
+    return fetch(`/api/patient-notes/${encodeURIComponent(noteId)}`).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load note (${r.status})`);
+      return r.json() as Promise<{ note: PatientNote }>;
+    });
+  },
+
+  savePatientNote(data: Partial<PatientNote> & { patient_username: string }) {
+    return postJSON<{ status: string; note: PatientNote }>("/api/patient-notes", data);
+  },
+
+  updatePatientNote(noteId: string, data: Partial<PatientNote>) {
+    return fetch(`/api/patient-notes/${encodeURIComponent(noteId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }).then((r) => {
+      if (!r.ok) throw new Error(`Failed to update note (${r.status})`);
+      return r.json() as Promise<{ status: string; note: PatientNote }>;
+    });
+  },
+
+  deletePatientNote(noteId: string) {
+    return fetch(`/api/patient-notes/${encodeURIComponent(noteId)}`, {
+      method: "DELETE",
+    }).then((r) => {
+      if (!r.ok) throw new Error(`Failed to delete note (${r.status})`);
+      return r.json() as Promise<{ status: string; note_id: string }>;
     });
   },
 
