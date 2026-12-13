@@ -39,11 +39,14 @@ try:
 
     apis.register_routes(app)
 except Exception:
-    # Importing should still succeed for offline usage (tests, linting), but a
-    # failure here means the API has no routes — make it visible, don't hide it.
+    # A failure here means the API has no routes (every /api call would 404), so
+    # stop the deploy instead of starting a half-working server. Set
+    # ALLOW_ROUTE_FAILURE=true only for tooling that must import this module offline.
     import logging
 
     logging.getLogger(__name__).exception("Failed to register API routes")
+    if os.getenv("ALLOW_ROUTE_FAILURE", "false").lower() not in ("true", "1", "yes"):
+        raise
 
 # Serve React static frontend in production (when frontend/dist exists)
 from pathlib import Path

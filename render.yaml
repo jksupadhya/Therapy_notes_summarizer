@@ -4,9 +4,18 @@ services:
     env: docker
     dockerfilePath: Dockerfile
     plan: standard
-    healthCheckPath: /api/transactions
+    healthCheckPath: /health
     envVars:
       - key: HOST
         value: "0.0.0.0"
       - key: RELOAD
         value: "false"
+      # Secrets: set these values in the Render dashboard (Environment tab).
+      - key: MONGODB_URI
+        sync: false
+      - key: APP_USERNAME
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
