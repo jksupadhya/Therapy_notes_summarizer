@@ -388,3 +388,19 @@ textarea { resize: vertical; min-height: 180px; line-height: 1.55; }
 .phone-hint { min-height: 1.2rem; font-size: 0.8rem; margin-top: 0.25rem; }
 .phone-ok { color: var(--accent); font-weight: 600; }
 .phone-bad { color: var(--danger); font-weight: 600; }
+
+/* Notification bell (reminders) */
+.bell { position: fixed; top: 0.9rem; right: 1.2rem; z-index: 50; }
+.bell-btn { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; width: 2.5rem; height: 2.5rem; cursor: pointer; font-size: 1.1rem; }
+.bell-btn:hover { border-color: var(--primary); }
+.bell-badge { position: absolute; top: -0.3rem; right: -0.3rem; min-width: 1.15rem; height: 1.15rem; padding: 0 0.25rem; border-radius: 999px; background: var(--primary); color: #fff; font-size: 0.7rem; font-weight: 700; line-height: 1.15rem; text-align: center; }
+.bell-badge.urgent { background: var(--danger, #b91c1c); }
+.bell-panel { position: absolute; right: 0; margin-top: 0.5rem; width: min(22rem, 90vw); max-height: 70vh; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.12); padding: 0.75rem; }
+.bell-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; }
+.bell-link { background: none; border: 0; color: var(--primary-dark); cursor: pointer; font-size: 0.82rem; text-decoration: underline; }
+.bell-list { list-style: none; margin: 0; padding: 0; }
+.bell-item { display: flex; gap: 0.6rem; padding: 0.55rem 0.4rem; border-top: 1px solid var(--border); }
+.bell-item.now { border-left: 3px solid var(--danger, #b91c1c); padding-left: 0.6rem; }
+.bell-title { font-weight: 600; font-size: 0.92rem; }
+.bell-detail { font-size: 0.82rem; }
+.bell-empty { margin: 0.5rem 0; font-size: 0.88rem; }

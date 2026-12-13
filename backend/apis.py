@@ -45,6 +45,17 @@ except ImportError:
         security = None
         log.warning("Security module not available")
 
+try:
+    from backend import reminders
+except ImportError:
+    import reminders
+
+# One-time passcodes e-mailed at sign-in and patient registration
+try:
+    from backend import otp
+except ImportError:
+    import otp
+
 # Import RAG module for QnA
 try:
     from backend import rag
@@ -94,6 +105,15 @@ class LoginRequest(BaseModel):
     username: str
     password: str
     portal: Optional[str] = None  # "admin" | "therapist" | "client" | "patient"
+
+
+class OtpVerifyRequest(BaseModel):
+    challenge_id: str
+    code: str
+
+
+class OtpResendRequest(BaseModel):
+    challenge_id: str
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -1027,13 +1047,31 @@ def register_routes(app):
                 detail="Notice: Clinical staff must sign in via the Staff & Clinical Portal."
             )
 
-        # 4. Successful login: reset lockout counter & log audit
+        # 4. Second factor: e-mail a one-time code (patients and staff) unless OTP is off.
+        if otp.otp_enabled():
+            email = os.getenv("APP_EMAIL", "").strip() if user.get("id") == "env-admin" else (user.get("email") or "")
+            if not otp.is_valid_email(email):
+                raise HTTPException(
+                    status_code=400,
+                    detail="This account has no email address on file for the verification code. "
+                           "Ask the clinic administrator to add one." if user.get("id") != "env-admin"
+                           else "Set APP_EMAIL on the server so the administrator can receive verification codes.")
+            try:
+                ch = otp.start("login", email, subject=user["username"], data={"user": user})
+            except otp.OtpError as e:
+                raise HTTPException(status_code=e.status, detail=e.message)
+            return {'otp_required': True, **ch}
+
+        return _complete_login(user)
+
+    def _complete_login(user: dict) -> dict:
+        """Reset the lockout counter, audit, and issue the signed session token."""
         if security:
-            security.reset_failed_login(req.username)
+            security.reset_failed_login(user['username'])
         if db and db.is_connected():
             db.log_security_event("LOGIN_SUCCESS", username=user["username"], role=user.get("role", "therapist"), details="Authorized sign-in")
 
-        # 5. Create cryptographically signed JWT token (24h expiry)
+        # Create cryptographically signed JWT token (24h expiry)
         token_payload = {
             'sub': user.get('id', user['username']),
             'username': user['username'],
@@ -1048,6 +1086,25 @@ def register_routes(app):
             'name': user.get('name', user['username']),
             'role': user.get('role', 'therapist')
         }
+
+    @app.post('/api/login/verify-otp')
+    def api_login_verify_otp(req: OtpVerifyRequest):
+        """Second step of sign-in: exchange the e-mailed code for the session token."""
+        try:
+            done = otp.verify(req.challenge_id, req.code, "login")
+        except otp.OtpError as e:
+            raise HTTPException(status_code=e.status, detail=e.message)
+        user = done["data"]["user"]
+        if db and db.is_connected():
+            db.log_security_event("OTP_VERIFIED", username=user["username"], role=user.get("role", "therapist"), details="Login code accepted")
+        return _complete_login(user)
+
+    @app.post('/api/login/resend-otp')
+    def api_login_resend_otp(req: OtpResendRequest):
+        try:
+            return otp.resend(req.challenge_id)
+        except otp.OtpError as e:
+            raise HTTPException(status_code=e.status, detail=e.message)
 
     @app.get('/api/security/audit-logs')
     def api_security_audit_logs(authorization: Optional[str] = Header(None)):
@@ -1414,9 +1471,8 @@ def register_routes(app):
             'message': 'Password updated successfully! You can now sign in with your new password.'
         }
 
-    @app.post('/api/register')
-    def api_register(req: RegisterRequest):
-        """Register a new patient account. Clinical staff and doctors cannot self-register."""
+    def _validate_registration(req: RegisterRequest) -> dict:
+        """Everything that can be checked before an account exists. Raises HTTPException."""
         if not db or not db.is_connected():
             raise HTTPException(status_code=503, detail="Database is unavailable right now, so new accounts can't be created. Please try again shortly.")
         clean_user = (req.username or "").strip()
@@ -1428,48 +1484,99 @@ def register_routes(app):
         # Security Policy: Only patients can self-register. Doctors and clinical staff accounts MUST be provisioned by Clinic Administration.
         requested_role = (req.role or "").lower().strip()
         if requested_role in ["therapist", "admin", "doctor", "clinician", "provider"]:
-            if db and db.is_connected():
-                db.log_security_event("UNAUTHORIZED_REGISTRATION_ATTEMPT", username=clean_user, details="Attempted public registration as clinical staff/doctor")
+            db.log_security_event("UNAUTHORIZED_REGISTRATION_ATTEMPT", username=clean_user, details="Attempted public registration as clinical staff/doctor")
             raise HTTPException(
                 status_code=403,
                 detail="Security Violation: Doctor and Clinical staff accounts cannot be self-registered publicly. Accounts must be provisioned by Clinic Administration."
             )
-
         try:
             # Age (or date of birth), gender and phone are required for patients.
             profile = pp.normalize_profile(req.profile.dict() if req.profile else {}, require_core=True)
-            # Force role to 'patient'
-            user = db.create_user(
-                username=clean_user,
-                password=clean_pass,
-                name=clean_name,
-                role="patient",
-                email=req.email or "",
-                profile=profile,
-            )
-            if db and db.is_connected():
-                db.log_security_event("REGISTRATION", username=clean_user, role="patient", details="Patient self-registered via Client Gateway")
-            _sync_patient_index()  # make the new patient searchable in QnA right away
-
-            token_payload = {
-                'sub': user['id'],
-                'username': user['username'],
-                'name': user['name'],
-                'role': 'patient'
-            }
-            token = security.create_jwt_token(token_payload) if security else secrets.token_hex(16)
-            _issued_tokens[token] = user
-            return {
-                'token': token,
-                'username': user['username'],
-                'name': user['name'],
-                'role': 'patient'
-            }
         except ValueError as ve:
             raise HTTPException(status_code=400, detail=str(ve))
-        except Exception as e:
+        return {"username": clean_user, "password": clean_pass, "name": clean_name,
+                "email": (req.email or "").strip(), "profile": profile}
+
+    def _create_patient(data: dict) -> dict:
+        try:
+            user = db.create_user(
+                username=data["username"],
+                password=data["password"],
+                name=data["name"],
+                role="patient",  # forced: public sign-up is patients only
+                email=data["email"],
+                profile=data["profile"],
+            )
+            db.log_security_event("REGISTRATION", username=data["username"], role="patient", details="Patient self-registered via Client Gateway")
+            _sync_patient_index()  # make the new patient searchable in QnA right away
+            token_payload = {'sub': user['id'], 'username': user['username'], 'name': user['name'], 'role': 'patient'}
+            token = security.create_jwt_token(token_payload) if security else secrets.token_hex(16)
+            _issued_tokens[token] = user
+            return {'token': token, 'username': user['username'], 'name': user['name'], 'role': 'patient'}
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+        except Exception:
             log.exception("Registration error")
             raise HTTPException(status_code=500, detail="Failed to register user")
+
+    @app.post('/api/register')
+    def api_register(req: RegisterRequest):
+        """Register a new patient account (patients only). With OTP on, this e-mails a code and
+        the account is created by /api/register/verify-otp once the code is entered."""
+        data = _validate_registration(req)
+        if not otp.otp_enabled():
+            return _create_patient(data)
+
+        if not otp.is_valid_email(data["email"]):
+            raise HTTPException(status_code=400, detail="A valid email address is required to receive your verification code.")
+        # Fail early (before sending a code) if the name or email is already taken.
+        if db.find_user_by_identifier(data["username"]) or db.find_user_by_identifier(data["email"]):
+            raise HTTPException(status_code=400, detail="Username or email already registered")
+        try:
+            ch = otp.start("register", data["email"], subject=data["username"], data=data)
+        except otp.OtpError as e:
+            raise HTTPException(status_code=e.status, detail=e.message)
+        return {'otp_required': True, **ch}
+
+    @app.post('/api/register/verify-otp')
+    def api_register_verify_otp(req: OtpVerifyRequest):
+        """Create the patient account once the e-mailed code is correct."""
+        try:
+            done = otp.verify(req.challenge_id, req.code, "register")
+        except otp.OtpError as e:
+            raise HTTPException(status_code=e.status, detail=e.message)
+        return _create_patient(done["data"])
+
+    @app.post('/api/register/resend-otp')
+    def api_register_resend_otp(req: OtpResendRequest):
+        try:
+            return otp.resend(req.challenge_id)
+        except otp.OtpError as e:
+            raise HTTPException(status_code=e.status, detail=e.message)
+
+    @app.get('/api/notifications')
+    def api_notifications(authorization: Optional[str] = Header(None)):
+        """Reminders for the signed-in user (appointments and daily work), most urgent first."""
+        payload = security.get_current_user_from_header(authorization) if security else None
+        if not payload:
+            raise HTTPException(status_code=401, detail="Sign in required")
+        if not db or not db.is_connected():
+            return {'notifications': [], 'count': 0}
+        role, username = payload.get('role', 'therapist'), payload.get('username', '')
+        try:
+            if role == 'patient':
+                items = reminders.build_reminders(
+                    role, username, db.db_list_appointments(patient_username=username),
+                    db.get_patient_goals(username), db.get_patient_checkins(username),
+                    db.get_patient_medications(username))
+            else:
+                items = reminders.build_reminders(role, username, db.db_list_appointments(), [], [], [])
+        except Exception:
+            log.exception("Building notifications failed")
+            raise HTTPException(status_code=500, detail="Could not load reminders")
+        return {'notifications': items, 'count': len(items)}
+
+    reminders.start_email_loop(db)  # no-op unless SMTP is configured
 
     @app.get('/api/me')
     def api_me(token: Optional[str] = None):

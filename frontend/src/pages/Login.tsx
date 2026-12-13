@@ -1,6 +1,6 @@
 import PhoneInput from "../components/PhoneInput";
-import { useState, type FormEvent } from "react";
-import { api, type PatientProfile } from "../api";
+import { useEffect, useState, type FormEvent } from "react";
+import { api, type AuthResponse, type OtpChallenge, type PatientProfile } from "../api";
 import { useAuth } from "../auth";
 import Header from "../components/Header";
 
@@ -69,6 +69,72 @@ export default function Login() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  // E-mail one-time code (second step of sign-in and of patient registration)
+  const [otp, setOtp] = useState<(OtpChallenge & { kind: "login" | "register" }) | null>(null);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSecondsLeft, setOtpSecondsLeft] = useState(0);
+  const [otpResendIn, setOtpResendIn] = useState(0);
+
+  useEffect(() => {
+    if (!otp) return;
+    const t = setInterval(() => {
+      setOtpSecondsLeft((n) => Math.max(0, n - 1));
+      setOtpResendIn((n) => Math.max(0, n - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [otp?.challenge_id]);
+
+  /** Either finish signing in, or switch to the "enter your code" step. */
+  function handleAuthResult(res: AuthResponse | OtpChallenge, kind: "login" | "register") {
+    if ("otp_required" in res) {
+      setOtp({ ...res, kind });
+      setOtpCode("");
+      setOtpSecondsLeft(res.expires_in);
+      setOtpResendIn(res.resend_in);
+    } else {
+      login(res.token, res.username, res.name, res.role);
+    }
+  }
+
+  async function handleVerifyOtp(e: FormEvent) {
+    e.preventDefault();
+    if (!otp) return;
+    setError("");
+    setLoading(true);
+    try {
+      const res = otp.kind === "register"
+        ? await api.verifyRegisterOtp(otp.challenge_id, otpCode)
+        : await api.verifyLoginOtp(otp.challenge_id, otpCode);
+      login(res.token, res.username, res.name, res.role);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Verification failed.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleResendOtp() {
+    if (!otp || otpResendIn > 0) return;
+    setError("");
+    try {
+      const res = otp.kind === "register"
+        ? await api.resendRegisterOtp(otp.challenge_id)
+        : await api.resendLoginOtp(otp.challenge_id);
+      setOtp({ ...res, kind: otp.kind });
+      setOtpCode("");
+      setOtpSecondsLeft(res.expires_in);
+      setOtpResendIn(res.resend_in);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not resend the code.");
+    }
+  }
+
+  function cancelOtp() {
+    setOtp(null);
+    setOtpCode("");
+    setError("");
+  }
+
   // Clinical / Admin Login
   async function handleAdminLogin(e: FormEvent) {
     e.preventDefault();
@@ -76,8 +142,7 @@ export default function Login() {
     setForgotSuccessMsg("");
     setLoading(true);
     try {
-      const res = await api.login(adminUser, adminPass, "admin");
-      login(res.token, res.username, res.name, res.role);
+      handleAuthResult(await api.login(adminUser, adminPass, "admin"), "login");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Staff authentication failed.");
     } finally {
@@ -92,8 +157,7 @@ export default function Login() {
     setForgotSuccessMsg("");
     setLoading(true);
     try {
-      const res = await api.login(patientUser, patientPass, "patient");
-      login(res.token, res.username, res.name, res.role);
+      handleAuthResult(await api.login(patientUser, patientPass, "patient"), "login");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Patient sign-in failed.");
     } finally {
@@ -124,7 +188,7 @@ export default function Login() {
         email: regEmail,
         profile,
       });
-      login(res.token, res.username, res.name, res.role);
+      handleAuthResult(res, "register");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed.");
     } finally {
@@ -138,8 +202,7 @@ export default function Login() {
     setForgotSuccessMsg("");
     setLoading(true);
     try {
-      const res = await api.login(u, p, targetPortal);
-      login(res.token, res.username, res.name, res.role);
+      handleAuthResult(await api.login(u, p, targetPortal), "login");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed.");
     } finally {
@@ -230,7 +293,51 @@ export default function Login() {
         {/* ════════════════════════════════════════════════════════════════════════════
             FORGOT PASSWORD / PASSWORD RESET CARD
            ════════════════════════════════════════════════════════════════════════════ */}
-        {viewMode === "forgot" ? (
+        {otp ? (
+          <div className="card" style={{ borderTop: "4px solid var(--primary)" }}>
+            <span className="eyebrow">Two-step verification</span>
+            <h3 style={{ margin: "0.25rem 0 0.5rem 0" }}>Enter your verification code</h3>
+            <p className="muted" style={{ fontSize: "0.88rem", marginBottom: "1rem" }}>
+              We emailed a 6-digit code to <strong>{otp.masked_email}</strong>.{" "}
+              {otpSecondsLeft > 0
+                ? `It expires in ${Math.floor(otpSecondsLeft / 60)}:${String(otpSecondsLeft % 60).padStart(2, "0")}.`
+                : "This code has expired - request a new one."}
+            </p>
+            {otp.code && (
+              <div className="alert" style={{ marginBottom: "1rem" }}>Demo mode - your code is <strong>{otp.code}</strong></div>
+            )}
+            {error && (
+              <div className="alert alert-error" role="alert" style={{ marginBottom: "1rem" }}>⚠️ {error}</div>
+            )}
+            <form onSubmit={handleVerifyOtp}>
+              <div className="field">
+                <label htmlFor="otp-code">Verification code</label>
+                <input
+                  id="otp-code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                  placeholder="000000"
+                  style={{ letterSpacing: "0.4em", fontSize: "1.3rem", textAlign: "center" }}
+                  autoFocus
+                  required
+                />
+              </div>
+              <button className="btn" type="submit" disabled={loading || otpCode.length !== 6}>
+                {loading ? "Verifying..." : otp.kind === "register" ? "Verify & create account" : "Verify & sign in"}
+              </button>
+            </form>
+            <div style={{ display: "flex", justifyContent: "space-between", marginTop: "1rem", fontSize: "0.88rem" }}>
+              <button type="button" className="btn btn-secondary" onClick={handleResendOtp} disabled={otpResendIn > 0}>
+                {otpResendIn > 0 ? `Resend code in ${otpResendIn}s` : "Resend code"}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={cancelOtp}>Back</button>
+            </div>
+          </div>
+        ) : viewMode === "forgot" ? (
           <div className="card" style={{ borderTop: "4px solid #0284c7" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
               <span className="eyebrow" style={{ color: "#0284c7" }}>Security & Recovery</span>
