@@ -18,6 +18,7 @@ Two model types:
 import argparse
 import copy
 import json
+import os
 import re
 import sys
 import time
@@ -284,6 +285,26 @@ def detail(*args, **kwargs):
 def step(n, total, title):
     detail(f"\n  [Step {n}/{total}] {title}")
 
+def _console():
+    """The real terminal behind Tee (None when output is piped or redirected)."""
+    out = sys.stdout.console if isinstance(sys.stdout, Tee) else sys.stdout
+    return out if getattr(out, "isatty", lambda: False)() and not os.environ.get("NO_COLOR") else None
+
+def bar(done, total, label, width=30):
+    """Live green progress bar on the terminal only (never written to training_log.txt)."""
+    out = _console()
+    if out is None:
+        return
+    filled = round(width * done / max(total, 1))
+    out.write(f"\r      {label:<22} \033[32m{'#' * filled}\033[90m{'-' * (width - filled)}\033[0m {done / max(total, 1):4.0%}")
+    out.flush()
+
+def bar_clear():
+    out = _console()
+    if out is not None:
+        out.write("\r\033[K")
+        out.flush()
+
 def score_row(model, df):
     r, _ = evaluate(model, df)
     return r["accuracy"], r["balanced_f1"]
@@ -311,11 +332,13 @@ def train_sequence(kind, train, val):
         detail("    Growing the forest (each tree sees a bootstrap sample, classes balanced per sample):")
         detail(f"      {'trees':>5} | {'val accuracy':>12} | {'balanced F1':>11} | {'out-of-bag':>10} | time")
         clf.set_params(warm_start=True, oob_score=True)
-        for n in RF_STAGES:
+        for i, n in enumerate(RF_STAGES):
             t = time.perf_counter()
+            bar(i, len(RF_STAGES), f"growing to {n} trees")
             clf.set_params(n_estimators=n)
             clf.fit(X, y)
             acc, f1 = val_scores()
+            bar_clear()
             detail(f"      {n:>5} | {acc:>12.1%} | {f1:>11.3f} | {clf.oob_score_:>10.1%} | {time.perf_counter() - t:.1f}s")
         clf.set_params(warm_start=False)
     else:
@@ -327,9 +350,11 @@ def train_sequence(kind, train, val):
         best_f1, best_epoch, best_state = -1.0, 0, None
         for epoch in range(1, SGD_MAX_EPOCHS + 1):
             t = time.perf_counter()
+            bar(epoch - 1, SGD_MAX_EPOCHS, f"epoch {epoch}/{SGD_MAX_EPOCHS}")
             clf.partial_fit(X, y, classes=classes, sample_weight=weights)
             loss = log_loss(y, clf.predict_proba(X), sample_weight=weights, labels=classes)
             acc, f1 = val_scores()
+            bar_clear()
             mark = ""
             if f1 > best_f1 + SGD_TOL:
                 best_f1, best_epoch, best_state = f1, epoch, copy.deepcopy(clf)
@@ -534,6 +559,7 @@ def main():
     RELABEL = not args.no_relabel
     warnings.filterwarnings("ignore", category=UserWarning)  # sklearn's warm_start/class_weight notices
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    os.system("")  # lets the Windows console draw the colored progress bar
     sys.stdout = Tee(MODEL_DIR / "training_log.txt")
     kinds = ["rf", "sgd"] if args.model == "auto" else [args.model]
     print(f"Training note-section classifiers on MTS-Dialog  ({datetime.now():%Y-%m-%d %H:%M})")
