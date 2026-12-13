@@ -28,6 +28,7 @@ Environment variables (service -> **Environment**; saving redeploys):
 | `APP_USERNAME`, `APP_PASSWORD` | Administrator login. Change the defaults |
 | `APP_EMAIL` | Where the administrator's sign-in code is sent |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Mail server. Gmail: `smtp.gmail.com`, 587, an App Password |
+| `MAIL_RELAY_URL` + `MAIL_RELAY_SECRET` | **Free, no company needed.** Deploy `docs/gmail_relay.gs` as a Google Apps Script web app (steps are in the file); it sends from your Gmail over HTTPS. About 100 mails/day |
 | `BREVO_API_KEY` + `SMTP_FROM` | **Use this on Render.** Render blocks outbound SMTP ports (25/465/587) on free services, so send through Brevo's HTTPS API: create a free Brevo account, verify a sender address, create an API key. `SMTP_FROM` must be that verified sender |
 | `OTP_ENABLED` | `auto` (default): codes are required once SMTP is set; `true` always; `false` off |
 | `APP_TIMEZONE` | `Asia/Kolkata` (appointment times and the morning digest) |

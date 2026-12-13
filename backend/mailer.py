@@ -8,6 +8,26 @@ import smtplib
 from email.message import EmailMessage
 
 
+def relay_configured() -> bool:
+    """Google Apps Script web app that sends through a Gmail account (docs/gmail_relay.gs)."""
+    return bool(os.getenv("MAIL_RELAY_URL", "").strip() and os.getenv("MAIL_RELAY_SECRET", "").strip())
+
+
+def _send_via_relay(to: str, subject: str, body: str) -> None:
+    import json
+    import urllib.request
+    req = urllib.request.Request(
+        os.getenv("MAIL_RELAY_URL", "").strip(), method="POST",
+        data=json.dumps({"secret": os.getenv("MAIL_RELAY_SECRET", "").strip(), "to": to,
+                         "subject": subject, "body": body}).encode(),
+        headers={"content-type": "application/json"})
+    # Apps Script answers the POST with a redirect to the result; urllib follows it.
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        result = json.loads(resp.read().decode() or "{}")
+    if not result.get("ok"):
+        raise RuntimeError(f"relay: {result.get('error', 'failed')}")
+
+
 def api_configured() -> bool:
     """Brevo's HTTPS e-mail API (works where the host blocks SMTP ports, e.g. Render)."""
     return bool(os.getenv("BREVO_API_KEY", "").strip() and os.getenv("SMTP_FROM", "").strip())
@@ -15,7 +35,7 @@ def api_configured() -> bool:
 
 def smtp_configured() -> bool:
     """True when some way of sending mail is set up (the name is kept for existing callers)."""
-    return api_configured() or bool(os.getenv("SMTP_HOST", "").strip() and os.getenv("SMTP_USER", "").strip()
+    return relay_configured() or api_configured() or bool(os.getenv("SMTP_HOST", "").strip() and os.getenv("SMTP_USER", "").strip()
                                     and os.getenv("SMTP_PASSWORD", "").strip())
 
 
@@ -37,6 +57,8 @@ def _send_via_brevo(to: str, subject: str, body: str) -> None:
 
 
 def send_mail(to: str, subject: str, body: str) -> None:
+    if relay_configured():
+        return _send_via_relay(to, subject, body)
     if api_configured():
         return _send_via_brevo(to, subject, body)
     host = os.getenv("SMTP_HOST", "").strip()

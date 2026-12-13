@@ -36,6 +36,10 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
+      - key: MAIL_RELAY_URL     # Google Apps Script relay (docs/gmail_relay.gs): free, uses your Gmail
+        sync: false
+      - key: MAIL_RELAY_SECRET
+        sync: false
       - key: BREVO_API_KEY      # HTTPS mail API; use this when Render blocks SMTP ports
         sync: false
       - key: APP_EMAIL            # where the env administrator's sign-in code is sent
