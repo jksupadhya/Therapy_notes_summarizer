@@ -104,7 +104,13 @@ def init_db():
     else:
         # Keep the API available when Atlas credentials are missing or invalid.
         # Database-backed endpoints will report their own errors when used.
-        print("[Database] MongoDB Atlas unavailable. Check MONGODB_URI in your .env file.")
+        info = status()
+        if not info["uri_configured"]:
+            reason = "MONGODB_URI is not set in this environment (Render: Environment tab; local: .env)."
+        else:
+            reason = (f"the connection failed ({info['last_error'] or 'unknown error'}). "
+                      "Check the URI/password, and Atlas Network Access (allow 0.0.0.0/0 for Render).")
+        print(f"[Database] MongoDB Atlas unavailable: {reason}")
 
 
 # Initialize upon import
