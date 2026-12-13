@@ -282,6 +282,15 @@ def detail(*args, **kwargs):
     elif isinstance(sys.stdout, Tee):
         print(*args, **kwargs, file=sys.stdout.file)
 
+SHOW_EPOCHS = False  # --show-epochs: print every SGD epoch row on screen (they are always in training_log.txt)
+
+def epoch_row(*args, **kwargs):
+    """One SGD epoch line: hidden on screen by default, always kept in training_log.txt."""
+    if SHOW_EPOCHS:
+        detail(*args, **kwargs)
+    elif isinstance(sys.stdout, Tee):
+        print(*args, **kwargs, file=sys.stdout.file)
+
 def step(n, total, title):
     detail(f"\n  [Step {n}/{total}] {title}")
 
@@ -344,7 +353,7 @@ def train_sequence(kind, train, val):
     else:
         detail("    Learning epoch by epoch (one pass over all sentences each, balanced class weights).")
         detail(f"    Early stopping: keep the epoch with the best validation score, stop after {SGD_PATIENCE} without gain.")
-        detail(f"      {'epoch':>5} | {'train loss':>10} | {'val accuracy':>12} | {'balanced F1':>11} | time")
+        epoch_row(f"      {'epoch':>5} | {'train loss':>10} | {'val accuracy':>12} | {'balanced F1':>11} | time")
         weights = compute_sample_weight("balanced", y)
         classes = np.array(sorted(set(y)))
         best_f1, best_epoch, best_state = -1.0, 0, None
@@ -359,7 +368,7 @@ def train_sequence(kind, train, val):
             if f1 > best_f1 + SGD_TOL:
                 best_f1, best_epoch, best_state = f1, epoch, copy.deepcopy(clf)
                 mark = "  <- best so far"
-            detail(f"      {epoch:>5} | {loss:>10.4f} | {acc:>12.1%} | {f1:>11.3f} | {time.perf_counter() - t:.2f}s{mark}")
+            epoch_row(f"      {epoch:>5} | {loss:>10.4f} | {acc:>12.1%} | {f1:>11.3f} | {time.perf_counter() - t:.2f}s{mark}")
             if epoch - best_epoch >= SGD_PATIENCE:
                 break
         detail(f"      Keeping epoch {best_epoch} (balanced F1 {best_f1:.3f}).")
@@ -550,10 +559,12 @@ def main():
     parser.add_argument("--with-t5", action="store_true", help="also fine-tune the optional FLAN-T5 reply model")
     parser.add_argument("--no-augment", action="store_true", help="do not use the back-translated augmented training set")
     parser.add_argument("--no-relabel", action="store_true", help="label every sentence with its dialogue's header (old behaviour)")
+    parser.add_argument("--show-epochs", action="store_true", help="print every SGD epoch row on screen (always saved in the log)")
     parser.add_argument("--quiet", action="store_true", help="only print the summary, not every training step")
     args = parser.parse_args()
 
-    global FULL, USE_AUGMENTED, RELABEL
+    global FULL, USE_AUGMENTED, RELABEL, SHOW_EPOCHS
+    SHOW_EPOCHS = args.show_epochs
     FULL = not args.quiet
     USE_AUGMENTED = not args.no_augment
     RELABEL = not args.no_relabel
