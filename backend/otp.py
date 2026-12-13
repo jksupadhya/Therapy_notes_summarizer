@@ -39,6 +39,7 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _lock = threading.Lock()
 _challenges: Dict[str, Dict[str, Any]] = {}
 _register_log: Dict[str, list] = {}
+last_send = {"ok": None, "error": None, "at": None}  # outcome of the latest e-mail (no addresses or secrets)
 _KEY = secrets.token_bytes(32)  # per-process key for hashing codes
 
 
@@ -87,8 +88,11 @@ def _deliver(email: str, code: str, purpose: str, ttl: int) -> None:
     if smtp_configured():
         try:
             _send_email(email, code, purpose, ttl)
+            last_send.update(ok=True, error=None, at=time.time())
         except Exception as exc:
-            log.error("OTP e-mail failed (%s)", type(exc).__name__)
+            reason = type(exc).__name__ + (f" {getattr(exc, 'smtp_code', '')}".rstrip() if getattr(exc, "smtp_code", None) else "")
+            last_send.update(ok=False, error=reason, at=time.time())
+            log.error("OTP e-mail failed (%s)", reason)
             raise OtpError("We couldn't send the verification email. Please try again in a moment.", 502)
     else:  # dev only (OTP_ENABLED=true without SMTP)
         log.warning("SMTP not configured; OTP for %s is %s", mask_email(email), code)
