@@ -9,6 +9,17 @@ from tests.conftest import make_username
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(scope="module")
+def patient(client, db):
+    """A fresh patient only this file touches (the shared session patient is changed by other tests)."""
+    username, password = make_username("notif"), "TestPass123!"
+    r = client.post("/api/register", json={
+        "username": username, "password": password, "name": "Notif Patient", "role": "patient",
+        "profile": {"age": 33, "gender": "Female", "phone": "+1 555-0111"}})
+    assert r.status_code == 200, r.text
+    return {"username": username, "name": "Notif Patient", "token": r.json()["token"]}
+
+
 def auth(token):
     return {"Authorization": f"Bearer {token}"}
 

@@ -184,7 +184,9 @@ def prepare_data(scheme="SOAP"):
     train_csv = find_file("*TrainingSet.csv")
     if train_csv is None:
         raise FileNotFoundError(f"MTS-Dialog training CSV not found under {DATA_DIR}")
-    convert = to_sentences_relabelled if RELABEL else to_sentences   # training data only; evaluation sets keep header labels
+    # Training data only; evaluation sets keep header labels. BIRP trains on header labels: sentence
+    # relabelling skews it to ~48% Intervention / 1% Plan and drops test accuracy from ~0.71 to ~0.38.
+    convert = to_sentences_relabelled if (RELABEL and scheme in RELABEL_SCHEMES) else to_sentences
     parts = [convert(pd.read_csv(train_csv), scheme)]
     # Back-translated copies of the training dialogues (EN-FR-EN / EN-ES-EN): more phrasing variety.
     # They come from the training set only, so validation and test stay untouched. --no-augment skips them.
@@ -271,6 +273,7 @@ def describe(f1):
 
 USE_AUGMENTED = True  # set False by --no-augment
 RELABEL = True        # set False by --no-relabel
+RELABEL_SCHEMES = {"SOAP"}  # schemes trained on sentence-level relabelled data
 FULL = True          # set False by --quiet: only the summary lines are printed
 RF_STAGES = (10, 25, 50, 100, 150, 200, 250, 300)
 SGD_MAX_EPOCHS, SGD_PATIENCE, SGD_TOL = 60, 10, 1e-4
@@ -299,13 +302,15 @@ def _console():
     out = sys.stdout.console if isinstance(sys.stdout, Tee) else sys.stdout
     return out if getattr(out, "isatty", lambda: False)() and not os.environ.get("NO_COLOR") else None
 
-def bar(done, total, label, width=30):
-    """Live green progress bar on the terminal only (never written to training_log.txt)."""
+def bar(done, total, label, width=40):
+    """Live solid green progress bar on the terminal only (never written to training_log.txt).
+    Filled cells are green background blocks, empty cells dark grey, so no Unicode glyphs are needed."""
     out = _console()
     if out is None:
         return
     filled = round(width * done / max(total, 1))
-    out.write(f"\r      {label:<22} \033[32m{'#' * filled}\033[90m{'-' * (width - filled)}\033[0m {done / max(total, 1):4.0%}")
+    out.write(f"\r      {label:<24} \033[42m{' ' * filled}\033[0m\033[100m{' ' * (width - filled)}\033[0m "
+              f"{done / max(total, 1):4.0%}")
     out.flush()
 
 def bar_clear():
