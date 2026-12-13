@@ -1010,7 +1010,7 @@ def register_routes(app):
         """Health check endpoint"""
         connected = bool(db and db.is_connected())
         diag = {} if connected else (db.status() if db and hasattr(db, 'status') else {})
-        return {'status': 'healthy', 'database': 'connected' if connected else 'disconnected', 'database_diagnostics': diag, 'available_endpoints': ['/api/login', '/api/register', '/api/summary', '/api/entities', '/api/soap', '/api/birp', '/api/transcribe', '/api/upload', '/api/ingest', '/api/qna', '/api/lab-report', '/api/appointments', '/api/appointments/match', '/api/appointments/{id}/link', '/api/note-assist', '/api/risk-flags', '/api/medications', '/api/patient/appointments', '/api/patient/checkins', '/api/patient/goals', '/api/patient/medications', '/api/therapist/checkins', '/ws/transcribe']}
+        return {'status': 'healthy', 'database': 'connected' if connected else 'disconnected', 'database_diagnostics': diag, 'otp': {'enabled': otp.otp_enabled(), 'smtp_configured': otp.smtp_configured(), 'admin_email_set': bool(os.getenv('APP_EMAIL', '').strip())}, 'available_endpoints': ['/api/login', '/api/register', '/api/summary', '/api/entities', '/api/soap', '/api/birp', '/api/transcribe', '/api/upload', '/api/ingest', '/api/qna', '/api/lab-report', '/api/appointments', '/api/appointments/match', '/api/appointments/{id}/link', '/api/note-assist', '/api/risk-flags', '/api/medications', '/api/patient/appointments', '/api/patient/checkins', '/api/patient/goals', '/api/patient/medications', '/api/therapist/checkins', '/ws/transcribe']}
 
     @app.post('/api/login')
     def api_login(req: LoginRequest):
