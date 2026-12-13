@@ -10,8 +10,16 @@ services:
         value: "0.0.0.0"
       - key: RELOAD
         value: "false"
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: USE_CLOUD_LLM
+        value: "false"
+      - key: RESET_CODE_IN_RESPONSE
+        value: "false"
       # Secrets: set these values in the Render dashboard (Environment tab).
       - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB_NAME
         sync: false
       - key: APP_USERNAME
         sync: false
@@ -19,3 +27,6 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
+      # Your Vercel URL, e.g. https://my-app.vercel.app (comma-separate for several)
+      - key: CORS_ORIGINS
+        sync: false
