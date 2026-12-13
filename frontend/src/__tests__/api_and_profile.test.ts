@@ -15,7 +15,7 @@ describe("api client", () => {
   it("posts login credentials as JSON", async () => {
     const fetchMock = mockFetch(200, { token: "t", username: "asha", name: "Asha", role: "patient" });
     const res = await api.login("asha", "pw", "patient");
-    expect("role" in res && res.role).toBe("patient");
+    expect(res.role).toBe("patient");
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/login");
     expect(init.method).toBe("POST");

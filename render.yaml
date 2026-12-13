@@ -25,7 +25,7 @@ services:
         sync: false
       - key: APP_PASSWORD
         sync: false
-      # Sign-in / registration codes and reminder e-mails (OTP stays off until SMTP is set).
+      # Reminder e-mails (optional; the in-app bell works without them).
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT
@@ -42,10 +42,6 @@ services:
         sync: false
       - key: BREVO_API_KEY      # HTTPS mail API; use this when Render blocks SMTP ports
         sync: false
-      - key: APP_EMAIL            # where the env administrator's sign-in code is sent
-        sync: false
-      - key: OTP_ENABLED
-        value: "auto"
       - key: APP_TIMEZONE
         value: "Asia/Kolkata"
       - key: JWT_SECRET

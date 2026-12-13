@@ -84,16 +84,6 @@ export interface AppointmentUpdate {
   status?: string;
 }
 
-/** Step 1 of sign-in / patient registration when e-mail OTP is on: a code was e-mailed. */
-export interface OtpChallenge {
-  otp_required: true;
-  challenge_id: string;
-  masked_email: string;
-  expires_in: number;
-  resend_in: number;
-  code?: string; // only when the server runs with OTP_CODE_IN_RESPONSE=true (demo)
-}
-
 export interface ReminderItem {
   id: string;
   kind: "appointment" | "homework" | "checkin" | "medication" | "daily";
@@ -358,21 +348,8 @@ export interface PatientSummary {
 
 export const api = {
   login(username: string, password: string, portal?: "admin" | "therapist" | "client" | "patient") {
-    return postJSON<AuthResponse | OtpChallenge>("/api/login", { username, password, portal });
+    return postJSON<AuthResponse>("/api/login", { username, password, portal });
   },
-  verifyLoginOtp(challenge_id: string, code: string) {
-    return postJSON<AuthResponse>("/api/login/verify-otp", { challenge_id, code });
-  },
-  resendLoginOtp(challenge_id: string) {
-    return postJSON<OtpChallenge>("/api/login/resend-otp", { challenge_id });
-  },
-  verifyRegisterOtp(challenge_id: string, code: string) {
-    return postJSON<AuthResponse>("/api/register/verify-otp", { challenge_id, code });
-  },
-  resendRegisterOtp(challenge_id: string) {
-    return postJSON<OtpChallenge>("/api/register/resend-otp", { challenge_id });
-  },
-
   async getNotifications() {
     const res = await fetch("/api/notifications", { headers: staffAuthHeader() });
     if (!res.ok) throw new Error(`Failed to load reminders (${res.status})`);
@@ -394,7 +371,7 @@ export const api = {
   },
 
   register(data: { username: string; password: string; name: string; role: "therapist" | "patient"; email?: string; profile?: PatientProfile }) {
-    return postJSON<AuthResponse | OtpChallenge>("/api/register", data);
+    return postJSON<AuthResponse>("/api/register", data);
   },
 
   async updatePatientProfile(username: string, profile: PatientProfile) {

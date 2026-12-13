@@ -50,12 +50,6 @@ try:
 except ImportError:
     import reminders
 
-# One-time passcodes e-mailed at sign-in and patient registration
-try:
-    from backend import otp
-except ImportError:
-    import otp
-
 # Import RAG module for QnA
 try:
     from backend import rag
@@ -105,15 +99,6 @@ class LoginRequest(BaseModel):
     username: str
     password: str
     portal: Optional[str] = None  # "admin" | "therapist" | "client" | "patient"
-
-
-class OtpVerifyRequest(BaseModel):
-    challenge_id: str
-    code: str
-
-
-class OtpResendRequest(BaseModel):
-    challenge_id: str
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -1010,7 +995,7 @@ def register_routes(app):
         """Health check endpoint"""
         connected = bool(db and db.is_connected())
         diag = {} if connected else (db.status() if db and hasattr(db, 'status') else {})
-        return {'status': 'healthy', 'database': 'connected' if connected else 'disconnected', 'database_diagnostics': diag, 'otp': {'enabled': otp.otp_enabled(), 'smtp_configured': otp.smtp_configured(), 'admin_email_set': bool(os.getenv('APP_EMAIL', '').strip()), 'last_send': otp.last_send}, 'available_endpoints': ['/api/login', '/api/register', '/api/summary', '/api/entities', '/api/soap', '/api/birp', '/api/transcribe', '/api/upload', '/api/ingest', '/api/qna', '/api/lab-report', '/api/appointments', '/api/appointments/match', '/api/appointments/{id}/link', '/api/note-assist', '/api/risk-flags', '/api/medications', '/api/patient/appointments', '/api/patient/checkins', '/api/patient/goals', '/api/patient/medications', '/api/therapist/checkins', '/ws/transcribe']}
+        return {'status': 'healthy', 'database': 'connected' if connected else 'disconnected', 'database_diagnostics': diag,  'available_endpoints': ['/api/login', '/api/register', '/api/summary', '/api/entities', '/api/soap', '/api/birp', '/api/transcribe', '/api/upload', '/api/ingest', '/api/qna', '/api/lab-report', '/api/appointments', '/api/appointments/match', '/api/appointments/{id}/link', '/api/note-assist', '/api/risk-flags', '/api/medications', '/api/patient/appointments', '/api/patient/checkins', '/api/patient/goals', '/api/patient/medications', '/api/therapist/checkins', '/ws/transcribe']}
 
     @app.post('/api/login')
     def api_login(req: LoginRequest):
@@ -1047,21 +1032,7 @@ def register_routes(app):
                 detail="Notice: Clinical staff must sign in via the Staff & Clinical Portal."
             )
 
-        # 4. Second factor: e-mail a one-time code (patients and staff) unless OTP is off.
-        if otp.otp_enabled():
-            email = os.getenv("APP_EMAIL", "").strip() if user.get("id") == "env-admin" else (user.get("email") or "")
-            if not otp.is_valid_email(email):
-                raise HTTPException(
-                    status_code=400,
-                    detail="This account has no email address on file for the verification code. "
-                           "Ask the clinic administrator to add one." if user.get("id") != "env-admin"
-                           else "Set APP_EMAIL on the server so the administrator can receive verification codes.")
-            try:
-                ch = otp.start("login", email, subject=user["username"], data={"user": user})
-            except otp.OtpError as e:
-                raise HTTPException(status_code=e.status, detail=e.message)
-            return {'otp_required': True, **ch}
-
+        # 4. Successful login: reset lockout counter, audit, and issue a signed token
         return _complete_login(user)
 
     def _complete_login(user: dict) -> dict:
@@ -1086,25 +1057,6 @@ def register_routes(app):
             'name': user.get('name', user['username']),
             'role': user.get('role', 'therapist')
         }
-
-    @app.post('/api/login/verify-otp')
-    def api_login_verify_otp(req: OtpVerifyRequest):
-        """Second step of sign-in: exchange the e-mailed code for the session token."""
-        try:
-            done = otp.verify(req.challenge_id, req.code, "login")
-        except otp.OtpError as e:
-            raise HTTPException(status_code=e.status, detail=e.message)
-        user = done["data"]["user"]
-        if db and db.is_connected():
-            db.log_security_event("OTP_VERIFIED", username=user["username"], role=user.get("role", "therapist"), details="Login code accepted")
-        return _complete_login(user)
-
-    @app.post('/api/login/resend-otp')
-    def api_login_resend_otp(req: OtpResendRequest):
-        try:
-            return otp.resend(req.challenge_id)
-        except otp.OtpError as e:
-            raise HTTPException(status_code=e.status, detail=e.message)
 
     @app.get('/api/security/audit-logs')
     def api_security_audit_logs(authorization: Optional[str] = Header(None)):
@@ -1521,38 +1473,8 @@ def register_routes(app):
 
     @app.post('/api/register')
     def api_register(req: RegisterRequest):
-        """Register a new patient account (patients only). With OTP on, this e-mails a code and
-        the account is created by /api/register/verify-otp once the code is entered."""
-        data = _validate_registration(req)
-        if not otp.otp_enabled():
-            return _create_patient(data)
-
-        if not otp.is_valid_email(data["email"]):
-            raise HTTPException(status_code=400, detail="A valid email address is required to receive your verification code.")
-        # Fail early (before sending a code) if the name or email is already taken.
-        if db.find_user_by_identifier(data["username"]) or db.find_user_by_identifier(data["email"]):
-            raise HTTPException(status_code=400, detail="Username or email already registered")
-        try:
-            ch = otp.start("register", data["email"], subject=data["username"], data=data)
-        except otp.OtpError as e:
-            raise HTTPException(status_code=e.status, detail=e.message)
-        return {'otp_required': True, **ch}
-
-    @app.post('/api/register/verify-otp')
-    def api_register_verify_otp(req: OtpVerifyRequest):
-        """Create the patient account once the e-mailed code is correct."""
-        try:
-            done = otp.verify(req.challenge_id, req.code, "register")
-        except otp.OtpError as e:
-            raise HTTPException(status_code=e.status, detail=e.message)
-        return _create_patient(done["data"])
-
-    @app.post('/api/register/resend-otp')
-    def api_register_resend_otp(req: OtpResendRequest):
-        try:
-            return otp.resend(req.challenge_id)
-        except otp.OtpError as e:
-            raise HTTPException(status_code=e.status, detail=e.message)
+        """Register a new patient account (patients only). Clinical staff cannot self-register."""
+        return _create_patient(_validate_registration(req))
 
     @app.get('/api/notifications')
     def api_notifications(authorization: Optional[str] = Header(None)):

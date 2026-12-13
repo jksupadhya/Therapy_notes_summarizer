@@ -1,4 +1,4 @@
-"""Plain-text e-mail over SMTP (used for one-time codes and reminders).
+"""Plain-text e-mail over SMTP (used for reminders).
 
 Set SMTP_HOST, SMTP_USER and SMTP_PASSWORD (and optionally SMTP_PORT=587, SMTP_FROM). Port 465 uses
 SSL, anything else uses STARTTLS. With a Gmail account, use an App Password, not the account password.
