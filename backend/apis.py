@@ -988,7 +988,9 @@ def register_routes(app):
     @app.get('/health')
     def health():
         """Health check endpoint"""
-        return {'status': 'healthy', 'database': 'connected' if db and db.is_connected() else 'disconnected', 'available_endpoints': ['/api/login', '/api/register', '/api/summary', '/api/entities', '/api/soap', '/api/birp', '/api/transcribe', '/api/upload', '/api/ingest', '/api/qna', '/api/lab-report', '/api/appointments', '/api/appointments/match', '/api/appointments/{id}/link', '/api/note-assist', '/api/risk-flags', '/api/medications', '/api/patient/appointments', '/api/patient/checkins', '/api/patient/goals', '/api/patient/medications', '/api/therapist/checkins', '/ws/transcribe']}
+        connected = bool(db and db.is_connected())
+        diag = {} if connected else (db.status() if db and hasattr(db, 'status') else {})
+        return {'status': 'healthy', 'database': 'connected' if connected else 'disconnected', 'database_diagnostics': diag, 'available_endpoints': ['/api/login', '/api/register', '/api/summary', '/api/entities', '/api/soap', '/api/birp', '/api/transcribe', '/api/upload', '/api/ingest', '/api/qna', '/api/lab-report', '/api/appointments', '/api/appointments/match', '/api/appointments/{id}/link', '/api/note-assist', '/api/risk-flags', '/api/medications', '/api/patient/appointments', '/api/patient/checkins', '/api/patient/goals', '/api/patient/medications', '/api/therapist/checkins', '/ws/transcribe']}
 
     @app.post('/api/login')
     def api_login(req: LoginRequest):

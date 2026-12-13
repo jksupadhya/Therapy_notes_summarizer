@@ -22,6 +22,7 @@ _client = None
 _db = None
 _is_connected = False
 _last_failed_at = 0.0
+_last_error = ""  # short reason for the last failed connect (never contains the URI)
 RETRY_AFTER_SECONDS = 60  # after a failed connect, don't make every request wait on another attempt
 
 
@@ -67,7 +68,7 @@ def _harden_dns() -> None:
 
 def init_mongo() -> bool:
     """Initialize connection to MongoDB Atlas, create indexes and seed default clinical data."""
-    global _client, _db, _is_connected, _last_failed_at
+    global _client, _db, _is_connected, _last_failed_at, _last_error
     uri = get_mongo_uri()
     if not uri:
         _is_connected = False
@@ -92,6 +93,7 @@ def init_mongo() -> bool:
         return True
     except Exception as e:
         log.warning(f"[MongoDB Atlas] Connection failed ({e}). Retrying in {RETRY_AFTER_SECONDS}s.")
+        _last_error = type(e).__name__
         _last_failed_at = time.monotonic()
         _is_connected = False
         _client = None
@@ -1154,3 +1156,8 @@ def delete_patient_document(doc_id: str, username: str) -> bool:
     if _db is None:
         return False
     return _db.patient_documents.delete_one({"id": doc_id, "username": username.lower().strip()}).deleted_count > 0
+
+
+def status() -> dict:
+    """Safe connection diagnostics for /health: no URI, host or credentials."""
+    return {"uri_configured": bool(get_mongo_uri()), "last_error": _last_error or None}
