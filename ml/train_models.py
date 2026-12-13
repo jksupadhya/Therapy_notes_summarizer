@@ -98,6 +98,77 @@ def to_sentences(df, scheme):
     return pd.DataFrame(rows, columns=["text", "label"]).drop_duplicates()
 
 
+# ------------------------------------------------- sentence-level relabelling
+# MTS-Dialog gives ONE section header per dialogue, so plain training labels every sentence with it
+# (about 90% end up Subjective / Behavior). Relabelling decides each sentence on its own content:
+# who said it, whether it is a question, vitals / diagnosis / prescription wording, and whether it
+# is grounded in the dialogue's reference note (`section_text`). Sentences under a non-subjective
+# header that are neither grounded nor matched by a rule are dropped instead of mislabelled.
+try:  # same patterns the live note builder uses, so training and inference agree
+    from ml.inference import VITALS, MEDS_OR_FOLLOWUP, DIAGNOSIS
+except ImportError:
+    from inference import VITALS, MEDS_OR_FOLLOWUP, DIAGNOSIS
+
+TURN = re.compile(r"(?:\b|(?<=_))((?:Guest_)?(?:Doctor|Patient|Clinician|Therapist|Client|Family))\s*:\s*", re.IGNORECASE)
+_STOP = set("the and that this with have has had was were what your you for are not but can will about from they them there "
+            "been when then also just very some any how did does doctor patient yes okay".split())
+
+
+def split_turns(text):
+    """[(role, sentence)] where role is 'patient', 'clinician' or '' (no speaker labels)."""
+    if not isinstance(text, str):
+        return []
+    parts = TURN.split(text)
+    turns = ([("", text)] if len(parts) < 3 else
+             [("clinician" if re.search("doctor|clinician|therapist", who, re.I) else "patient", said)
+              for who, said in zip(parts[1::2], parts[2::2])])
+    return [(role, sent) for role, said in turns
+            for sent in (re.sub(r"\s+", " ", x).strip() for x in re.split(r"(?<=[.!?])\s+", said)) if len(sent) >= 8]
+
+
+def _terms(text):
+    return {w[:5] for w in re.findall(r"[a-z]+", str(text).lower()) if len(w) > 3 and w not in _STOP}
+
+
+def sentence_label(scheme, role, sent, base, grounded):
+    """Section for one sentence, or None when it cannot be placed reliably."""
+    question = sent.endswith("?")
+    if scheme == "SOAP":
+        if not question and VITALS.search(sent):
+            return "Objective"
+        if role != "patient" and not question:
+            if MEDS_OR_FOLLOWUP.search(sent):
+                return "Plan"
+            if DIAGNOSIS.search(sent):
+                return "Assessment"
+        if role == "patient" or base == "Subjective":
+            return "Subjective"
+        return base if (grounded or len(sent.split()) >= 6) and not question else None
+    # BIRP
+    if role != "patient" and not question and MEDS_OR_FOLLOWUP.search(sent):
+        return "Plan"
+    if role == "patient":
+        return "Response" if base in ("Response", "Plan") else "Behavior"
+    if role == "":
+        return base if (grounded or len(sent.split()) >= 6 or base in ("Behavior", "Intervention")) else None
+    return base if base in ("Plan", "Response") and (grounded or len(sent.split()) >= 6) and not question else "Intervention"
+
+
+def to_sentences_relabelled(df, scheme):
+    label_map = LABEL_MAPS[scheme]
+    rows = []
+    for header, dialogue, note in zip(df["section_header"].astype(str).str.lower().str.strip(), df["dialogue"],
+                                      df.get("section_text", [""] * len(df))):
+        if header not in label_map:
+            continue
+        note_terms = _terms(note)
+        for role, sent in split_turns(dialogue):
+            label = sentence_label(scheme, role, sent, label_map[header], bool(_terms(sent) & note_terms))
+            if label:
+                rows.append((sent, label))
+    return pd.DataFrame(rows, columns=["text", "label"]).drop_duplicates()
+
+
 def load_feedback(scheme):
     """Corrections clinicians made through the real-time trainer (one JSON object per line)."""
     path = FEEDBACK_DIR / f"{scheme.lower()}_feedback.jsonl"
@@ -112,7 +183,15 @@ def prepare_data(scheme="SOAP"):
     train_csv = find_file("*TrainingSet.csv")
     if train_csv is None:
         raise FileNotFoundError(f"MTS-Dialog training CSV not found under {DATA_DIR}")
-    train = pd.concat([to_sentences(pd.read_csv(train_csv), scheme), load_feedback(scheme)], ignore_index=True)
+    convert = to_sentences_relabelled if RELABEL else to_sentences   # training data only; evaluation sets keep header labels
+    parts = [convert(pd.read_csv(train_csv), scheme)]
+    # Back-translated copies of the training dialogues (EN-FR-EN / EN-ES-EN): more phrasing variety.
+    # They come from the training set only, so validation and test stay untouched. --no-augment skips them.
+    augmented = find_file("*Augmented*.csv") if USE_AUGMENTED else None
+    if augmented is not None:
+        parts.append(convert(pd.read_csv(augmented), scheme))
+    parts.append(load_feedback(scheme))
+    train = pd.concat(parts, ignore_index=True).drop_duplicates().reset_index(drop=True)
 
     def official(pattern):
         path = find_file(pattern)
@@ -189,6 +268,8 @@ def describe(f1):
         return "fair"
     return "weak - needs more labelled examples"
 
+USE_AUGMENTED = True  # set False by --no-augment
+RELABEL = True        # set False by --no-relabel
 FULL = True          # set False by --quiet: only the summary lines are printed
 RF_STAGES = (10, 25, 50, 100, 150, 200, 250, 300)
 SGD_MAX_EPOCHS, SGD_PATIENCE, SGD_TOL = 60, 10, 1e-4
@@ -293,6 +374,11 @@ def explain_model(kind, model, val, labels):
         guess = clf.classes_[probs[i].argmax()]
         verdict = "right" if guess == row["label"] else "WRONG"
         detail(f"      [{verdict:>5}] true {row['label']:<12} -> {guess:<12} {probs[i].max():.0%}  \"{row['text'][:70]}\"")
+
+def official_relabelled_validation(scheme):
+    """The validation dialogues labelled sentence by sentence (a second, fairer yardstick)."""
+    path = find_file("*ValidationSet.csv")
+    return to_sentences_relabelled(pd.read_csv(path), scheme) if path else None
 
 def train_scheme(scheme, kinds, live="rf"):
     print(f"\n{'=' * 70}\n{scheme} MODEL\n{'=' * 70}")
@@ -437,11 +523,15 @@ def main():
     parser.add_argument("--live", choices=["rf", "sgd", "best"], default="rf",
                         help="which trained model the app uses (default rf; best = higher validation F1)")
     parser.add_argument("--with-t5", action="store_true", help="also fine-tune the optional FLAN-T5 reply model")
+    parser.add_argument("--no-augment", action="store_true", help="do not use the back-translated augmented training set")
+    parser.add_argument("--no-relabel", action="store_true", help="label every sentence with its dialogue's header (old behaviour)")
     parser.add_argument("--quiet", action="store_true", help="only print the summary, not every training step")
     args = parser.parse_args()
 
-    global FULL
+    global FULL, USE_AUGMENTED, RELABEL
     FULL = not args.quiet
+    USE_AUGMENTED = not args.no_augment
+    RELABEL = not args.no_relabel
     warnings.filterwarnings("ignore", category=UserWarning)  # sklearn's warm_start/class_weight notices
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     sys.stdout = Tee(MODEL_DIR / "training_log.txt")
