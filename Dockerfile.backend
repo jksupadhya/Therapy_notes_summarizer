@@ -1,0 +1,31 @@
+# Backend-only image (API only, no React UI). Use Dockerfile for the combined app.
+# On Render: leave Root Directory empty, set Dockerfile Path to ./Dockerfile.backend.
+FROM python:3.10-slim
+
+# ffmpeg for audio processing, libasound2 for speech, curl for health probes
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    libasound2 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Backend code, AI helpers, trained models, data and samples (no frontend/)
+COPY backend/ ./backend/
+COPY utils/ ./utils/
+COPY ml/ ./ml/
+COPY data/ ./data/
+COPY samples/ ./samples/
+
+ENV HOST=0.0.0.0
+ENV PORT=8000
+ENV RELOAD=false
+ENV PYTHONUNBUFFERED=1
+
+EXPOSE 8000
+
+CMD ["python", "backend/main.py"]
