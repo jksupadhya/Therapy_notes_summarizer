@@ -3,9 +3,10 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../auth";
 import { api, type Appointment, type PatientGoal } from "../../api";
 import Header from "../../components/Header";
+import Avatar from "../../components/Avatar";
 
 export default function PatientHome() {
-  const { username, name } = useAuth();
+  const { username, name, photo } = useAuth();
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [goals, setGoals] = useState<PatientGoal[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,6 +44,10 @@ export default function PatientHome() {
 
   return (
     <>
+      <Link to="/patient/profile" className="avatar-row" style={{ textDecoration: "none", marginBottom: "0.75rem" }}>
+        <Avatar name={name || username} photo={photo} size={44} />
+        <span className="muted">View or edit my profile</span>
+      </Link>
       <Header
         title="My Care Portal"
         subtitle={`Welcome, ${name || username} — your therapy space & wellness companion.`}

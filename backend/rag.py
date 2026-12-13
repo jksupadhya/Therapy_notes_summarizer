@@ -1,74 +1,48 @@
-"""
-RAG (Retrieval-Augmented Generation) module for QnA over therapy session transcripts.
-
-Features:
-- Split transcripts into chunks with overlap
-- Embed chunks using Azure OpenAI embeddings
-- Store in ChromaDB with persistent storage
-- Retrieve top-K relevant chunks with confidence scores
-- Provide guardrails to prevent hallucinations and PII leakage
-"""
 
 import os
-import json
+import re
 import uuid
-# tiktoken is optional: try to import, but allow running without it.
-try:
-    import tiktoken  # type: ignore
-except Exception:
-    tiktoken = None
-
-# chromadb is optional: try to import, but allow running without it (useful for linting/test environments)
-try:
-    import chromadb  # type: ignore
-except Exception:
-    chromadb = None
-
+import logging
 from datetime import datetime
 from typing import List, Dict, Tuple, Optional
-import logging
-import requests
 
-# Safe import of Settings from chromadb; provide a lightweight fallback if chromadb is not available
+# Tokenizer (tiktoken if available, else simple word split)
 try:
-    import importlib
-    _chroma_config = importlib.import_module("chromadb.config")
-    Settings = getattr(_chroma_config, "Settings")
-except Exception:
-    class Settings:
-        def __init__(self, **kwargs):
-            for k, v in kwargs.items():
-                setattr(self, k, v)
+    import tiktoken
+except ImportError:
+    tiktoken = None
 
-# Initialize ChromaDB client with persistent storage
-CHROMADB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "chromadb")
-os.makedirs(CHROMADB_PATH, exist_ok=True)
+# Vector database (ChromaDB)
+try:
+    import chromadb
+except ImportError:
+    chromadb = None
 
-# Logging setup for RAG operations (write to logs/rag.log)
+# Logging configuration
 LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
-_log_path = os.path.join(LOG_DIR, "rag.log")
 log = logging.getLogger("backend.rag")
 if not log.handlers:
-    fh = logging.FileHandler(_log_path)
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
-    fh.setFormatter(fmt)
+    fh = logging.FileHandler(os.path.join(LOG_DIR, "rag.log"))
+    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(fh)
 log.setLevel(os.getenv("RAG_LOG_LEVEL", "INFO"))
 
-# ChromaDB client with persistent storage
+# Persistent ChromaDB storage path
+CHROMADB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "chromadb")
+os.makedirs(CHROMADB_PATH, exist_ok=True)
+
+# Configuration constants
+COLLECTION_NAME = "therapy_transcripts"
+CHUNK_SIZE_TOKENS = int(os.getenv("CHUNK_SIZE_TOKENS", "512"))
+CHUNK_OVERLAP_TOKENS = int(os.getenv("CHUNK_OVERLAP_TOKENS", "64"))
+CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", "0.2"))  # on-topic questions score ~0.3, unrelated ~0.0-0.1
+
+# Initialize ChromaDB client (with lightweight in-memory fallback)
 chroma_client = None
 if chromadb is not None:
     try:
-        if hasattr(chromadb, "PersistentClient"):
-            chroma_client = chromadb.PersistentClient(path=CHROMADB_PATH)
-        else:
-            chroma_settings = Settings(
-                chroma_db_impl="duckdb+parquet",
-                persist_directory=CHROMADB_PATH,
-                anonymized_telemetry=False,
-            )
-            chroma_client = chromadb.Client(chroma_settings)
+        chroma_client = chromadb.PersistentClient(path=CHROMADB_PATH)
     except Exception:
         try:
             chroma_client = chromadb.Client()
@@ -76,387 +50,336 @@ if chromadb is not None:
             chroma_client = None
 
 if chroma_client is None:
-    # Provide a lightweight in-memory fallback so ingestion and queries still work
+    class InMemoryCollection:
+        def __init__(self):
+            self.docs = []
+            self.ids = []
+            self.metadatas = []
 
-        # Provide a lightweight in-memory fallback so ingestion and queries still work
-        class InMemoryCollection:
-            def __init__(self):
-                self.docs = []
-                self.ids = []
-                self.metadatas = []
+        def add(self, ids, documents, metadatas=None):
+            for _id, doc, md in zip(ids, documents, metadatas or [{}] * len(documents)):
+                self.ids.append(_id)
+                self.docs.append(doc)
+                self.metadatas.append(md)
 
-            def add(self, ids, documents, metadatas=None):
-                for _id, doc, md in zip(ids, documents, metadatas or [{}]*len(documents)):
-                    self.ids.append(_id)
-                    self.docs.append(doc)
-                    self.metadatas.append(md)
+        def upsert(self, ids, documents, metadatas=None):
+            for _id, doc, md in zip(ids, documents, metadatas or [{}] * len(documents)):
+                if _id in self.ids:
+                    i = self.ids.index(_id)
+                    self.docs[i], self.metadatas[i] = doc, md
+                else:
+                    self.add([_id], [doc], [md])
 
-            def query(self, query_texts, n_results=5, where=None, include=None):
-                q = query_texts[0].lower()
-                q_words = set([w for w in q.split() if len(w) > 2])
-                scored = []
-                for doc, md in zip(self.docs, self.metadatas):
-                    if where and md.get('transcript_id') != where.get('transcript_id'):
-                        continue
-                    doc_words = set([w for w in doc.lower().split() if len(w) > 2])
-                    inter = q_words.intersection(doc_words)
-                    # similarity heuristic
-                    sim = len(inter) / max(1, len(q_words.union(doc_words)))
-                    # emulate distances list (smaller is better)
-                    distance = max(0.0, 1.0 - sim)
-                    scored.append((doc, distance, md))
-                # sort by distance ascending
-                scored.sort(key=lambda x: x[1])
-                top = scored[:n_results]
-                documents = [[s[0] for s in top]]
-                distances = [[s[1] for s in top]]
-                metadatas = [[s[2] for s in top]]
-                return {"documents": documents, "distances": distances, "metadatas": metadatas}
+        def count(self):
+            return len(self.ids)
 
-            def delete(self, where=None):
-                new_docs = []
-                new_ids = []
-                new_mds = []
-                for _id, doc, md in zip(self.ids, self.docs, self.metadatas):
-                    if where and md.get('transcript_id') == where.get('transcript_id'):
-                        continue
-                    new_ids.append(_id)
-                    new_docs.append(doc)
-                    new_mds.append(md)
-                self.ids, self.docs, self.metadatas = new_ids, new_docs, new_mds
+        def query(self, query_texts, n_results=5, where=None, include=None):
+            q_words = set(w for w in query_texts[0].lower().split() if len(w) > 2)
+            scored = []
+            for doc, md in zip(self.docs, self.metadatas):
+                if where and any(md.get(k) != v for k, v in where.items()):
+                    continue
+                doc_words = set(w for w in doc.lower().split() if len(w) > 2)
+                inter = q_words.intersection(doc_words)
+                sim = len(inter) / max(1, len(q_words.union(doc_words)))
+                scored.append((doc, max(0.0, 1.0 - sim), md))
+            scored.sort(key=lambda x: x[1])
+            top = scored[:n_results]
+            return {
+                "documents": [[s[0] for s in top]],
+                "distances": [[s[1] for s in top]],
+                "metadatas": [[s[2] for s in top]],
+            }
 
-            def get(self, include=None):
-                return {"metadatas": self.metadatas}
+        def delete(self, where=None, ids=None):
+            filtered = [
+                (i, d, m) for i, d, m in zip(self.ids, self.docs, self.metadatas)
+                if not ((where and all(m.get(k) == v for k, v in where.items())) or (ids and i in ids))
+            ]
+            self.ids = [f[0] for f in filtered]
+            self.docs = [f[1] for f in filtered]
+            self.metadatas = [f[2] for f in filtered]
 
-        class InMemoryClient:
-            def __init__(self):
-                self._collections = {}
+        def get(self, include=None, ids=None):
+            return {"ids": list(self.ids), "metadatas": list(self.metadatas), "documents": list(self.docs)}
 
-            def get_or_create_collection(self, name, metadata=None):
-                if name not in self._collections:
-                    self._collections[name] = InMemoryCollection()
-                return self._collections[name]
+    class InMemoryClient:
+        def __init__(self):
+            self._collections = {}
 
-        chroma_client = InMemoryClient()
+        def get_or_create_collection(self, name, metadata=None):
+            if name not in self._collections:
+                self._collections[name] = InMemoryCollection()
+            return self._collections[name]
 
-# Collection name for therapy transcripts
-COLLECTION_NAME = "therapy_transcripts"
+    chroma_client = InMemoryClient()
 
-# Chunking parameters
-# Default chunk/token settings (can be overridden via environment variables)
-CHUNK_SIZE_TOKENS = int(os.getenv("CHUNK_SIZE_TOKENS", "512"))
-CHUNK_OVERLAP_TOKENS = int(os.getenv("CHUNK_OVERLAP_TOKENS", "64"))
 
-# Confidence threshold used to flag low-confidence retrievals (0.0 - 1.0)
-CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", "0.6"))
-
-# Encoding for token counting (use tiktoken if available, otherwise provide a simple fallback)
+# Tokenizer setup
 if tiktoken is not None:
     try:
         encoding = tiktoken.encoding_for_model("gpt-3.5-turbo")
     except Exception:
         encoding = tiktoken.get_encoding("cl100k_base")
 else:
-    # Simple fallback encoding object with encode/decode methods
     class _SimpleEncoding:
         def encode(self, text: str):
-            # naive whitespace tokenizer as fallback
             return text.split()
         def decode(self, tokens):
-            # join tokens back into string
             return " ".join(tokens)
     encoding = _SimpleEncoding()
 
 
 def get_collection():
-    """Get or create ChromaDB collection for therapy transcripts."""
+    """Get or create the therapy transcripts collection."""
     if chroma_client is None:
-        raise RuntimeError("ChromaDB client not initialized.")
-    try:
-        collection = chroma_client.get_or_create_collection(
-            name=COLLECTION_NAME,
-            metadata={"hnsw:space": "cosine"}
-        )
-        return collection
-    except Exception as e:
-        print(f"Error getting ChromaDB collection: {e}")
-        raise
+        raise RuntimeError("ChromaDB client is not initialized.")
+    return chroma_client.get_or_create_collection(
+        name=COLLECTION_NAME,
+        metadata={"hnsw:space": "cosine"}
+    )
 
 
 def count_tokens(text: str) -> int:
-    """Count tokens in text using tiktoken."""
+    """Count tokens in a text string."""
     try:
-        tokens = encoding.encode(text)
-        return len(tokens)
+        return len(encoding.encode(text))
     except Exception:
-        # Fallback: rough estimate (1 token ≈ 4 chars)
         return len(text) // 4
 
 
 def split_into_chunks(text: str, chunk_size: int = CHUNK_SIZE_TOKENS, overlap: int = CHUNK_OVERLAP_TOKENS) -> List[str]:
-    """
-    Split text into overlapping chunks by token count.
-    
-    Args:
-        text: Input text to split
-        chunk_size: Target chunk size in tokens
-        overlap: Overlap in tokens between chunks
-        
-    Returns:
-        List of text chunks
-    """
+    """Split text into overlapping chunks based on token count."""
     try:
         tokens = encoding.encode(text)
     except Exception:
-        # Fallback: split by character count
         tokens = text.split()
-    
+
     chunks = []
-    stride = chunk_size - overlap
-    
+    stride = max(1, chunk_size - overlap)
+
     for i in range(0, len(tokens), stride):
         chunk_tokens = tokens[i : i + chunk_size]
         try:
             chunk_text = encoding.decode(chunk_tokens)
         except Exception:
-            # Fallback: rejoin words
             chunk_text = " ".join(chunk_tokens)
-        
+
         if chunk_text.strip():
-            chunks.append(chunk_text)
-    # Log chunking information for monitoring
-    try:
-        num_tokens = len(tokens)
-    except Exception:
-        num_tokens = None
-    log.info(f"split_into_chunks: num_tokens={num_tokens} chunk_size={chunk_size} overlap={overlap} produced_chunks={len(chunks)}")
-    if log.isEnabledFor(logging.DEBUG):
-        for idx, ch in enumerate(chunks[:10]):
-            try:
-                tcount = count_tokens(ch)
-            except Exception:
-                tcount = None
-            log.debug(f"chunk[{idx}] tokens={tcount} len_chars={len(ch)} preview={ch[:140]!r}")
+            chunks.append(chunk_text.strip())
 
     return chunks
 
 
-def embed_and_store_transcript(transcript_text: str, transcript_id: Optional[str] = None) -> str:
-    """
-    Embed transcript chunks and store in ChromaDB.
-    
-    Args:
-        transcript_text: Full therapy session transcript
-        transcript_id: Optional ID; if None, a UUID is generated
-        
-    Returns:
-        transcript_id used for storing (for later retrieval)
-    """
+def embed_and_store_transcript(transcript_text: str, transcript_id: Optional[str] = None) -> Optional[str]:
+    """Split transcript into chunks and store into ChromaDB vector database."""
     if chroma_client is None:
-        log.warning("ChromaDB client not available; RAG will not work.")
+        log.warning("ChromaDB client not available.")
         return None
-    
+
     if not transcript_id:
         transcript_id = str(uuid.uuid4())
-    
-    try:
-        collection = get_collection()
 
-        # Split into chunks
-        log.info(f"embed_and_store_transcript: starting embed for transcript_id={transcript_id}")
-        chunks = split_into_chunks(transcript_text)
-        if not chunks:
-            log.warning("No chunks generated from transcript.")
-            return transcript_id
-        
-        # Prepare documents, embeddings, metadatas, and IDs
-        chunk_ids = []
-        chunk_documents = []
-        chunk_metadatas = []
-        
-        for idx, chunk in enumerate(chunks):
-            chunk_id = f"{transcript_id}_chunk_{idx}"
-            chunk_ids.append(chunk_id)
-            chunk_documents.append(chunk)
-            chunk_metadatas.append({
-                "transcript_id": transcript_id,
-                "chunk_index": idx,
-                "created_at": datetime.utcnow().isoformat(),
-                "total_chunks": len(chunks),
-            })
-        
-        # Add to collection (ChromaDB may handle embeddings internally depending on configuration)
-        collection.add(
-            ids=chunk_ids,
-            documents=chunk_documents,
-            metadatas=chunk_metadatas,
-        )
-
-        log.info(f"Stored {len(chunks)} chunks for transcript {transcript_id} (first_chunk_id={chunk_ids[0] if chunk_ids else None})")
-        if log.isEnabledFor(logging.DEBUG):
-            log.debug(json.dumps({"transcript_id": transcript_id, "chunk_ids_sample": chunk_ids[:10], "total_chunks": len(chunks)}))
-        
-        # Flush handlers so external tailing tools see content quickly
-        for h in log.handlers:
-            try:
-                h.flush()
-            except Exception:
-                pass
+    collection = get_collection()
+    chunks = split_into_chunks(transcript_text)
+    if not chunks:
         return transcript_id
-    
-    except Exception as e:
-        print(f"Error embedding and storing transcript: {e}")
-        raise
+
+    chunk_ids = [f"{transcript_id}_chunk_{i}" for i in range(len(chunks))]
+    chunk_metadatas = [
+        {
+            "transcript_id": transcript_id,
+            "chunk_index": i,
+            "created_at": datetime.utcnow().isoformat(),
+            "total_chunks": len(chunks),
+        }
+        for i in range(len(chunks))
+    ]
+
+    collection.add(
+        ids=chunk_ids,
+        documents=chunks,
+        metadatas=chunk_metadatas,
+    )
+    log.info(f"Stored {len(chunks)} chunks for transcript {transcript_id}")
+    return transcript_id
+
+
+def _distance_converter(collection):
+    """Turn a ChromaDB distance into cosine similarity (0..1) for whatever metric the collection uses.
+
+    Collections created by older runs use squared L2 (0..4 for normalised embeddings), not cosine,
+    and `get_or_create_collection` never changes an existing collection's metric.
+    """
+    space = "cosine"
+    try:
+        space = (collection.configuration_json or {}).get("hnsw", {}).get("space") or space
+    except Exception:
+        space = (getattr(collection, "metadata", None) or {}).get("hnsw:space", space)
+    if space == "l2":
+        return lambda d: 1.0 - d / 2.0   # squared L2 between unit vectors = 2 - 2*cos
+    return lambda d: 1.0 - d             # cosine and inner product distances = 1 - similarity
 
 
 def query_chromadb(question: str, transcript_id: str, top_k: int = 5) -> List[Tuple[str, float]]:
-    """
-    Query ChromaDB for chunks relevant to the question.
-    
-    Args:
-        question: User's question
-        transcript_id: ID of transcript to search within
-        top_k: Number of top results to return
-        
-    Returns:
-        List of (chunk_text, confidence_score) tuples, sorted by confidence descending
-    """
+    """Retrieve top-K relevant chunks for a question from ChromaDB."""
     if chroma_client is None:
-        log.warning("ChromaDB not available for query.")
         return []
-    
+
     try:
         collection = get_collection()
-
-        log.info(f"query_chromadb: question={question!r} transcript_id={transcript_id} top_k={top_k}")
-        # Query with where filter to only get chunks from this transcript
         results = collection.query(
             query_texts=[question],
             n_results=top_k,
             where={"transcript_id": transcript_id},
             include=["documents", "distances", "metadatas"]
         )
-        
+
         if not results or not results["documents"] or not results["documents"][0]:
-            log.info(f"No relevant chunks found for question: {question}")
             return []
-        
-        # Convert distances to confidence scores (ChromaDB uses cosine distance, so closer = lower distance)
-        # Normalize: distance 0 -> confidence 1.0, distance 2 -> confidence 0.0
+
+        to_similarity = _distance_converter(collection)
         retrieved_chunks = []
         for doc, distance in zip(results["documents"][0], results["distances"][0]):
-            confidence = max(0.0, 1.0 - distance)  # Convert distance to similarity (naive mapping)
-            retrieved_chunks.append((doc, confidence))
-        
-        # Log retrieved distances and confidences (debug level)
-        if log.isEnabledFor(logging.DEBUG):
-            pairs = []
-            for i, (doc, dist) in enumerate(zip(results["documents"][0], results["distances"][0])):
-                pairs.append({"index": i, "distance": float(dist), "confidence": max(0.0, 1.0 - float(dist)), "snippet": doc[:120]})
-            log.debug(json.dumps({"question": question, "transcript_id": transcript_id, "results": pairs}, ensure_ascii=False))
+            retrieved_chunks.append((doc, max(0.0, min(1.0, to_similarity(float(distance))))))
 
         return retrieved_chunks
-    
     except Exception as e:
-        print(f"Error querying ChromaDB: {e}")
+        log.error(f"Error querying ChromaDB: {e}")
         return []
 
 
-def build_context_prompt(chunks_with_scores: List[Tuple[str, float]]) -> Tuple[str, List[Dict]]:
-    """
-    Build a context prompt from retrieved chunks and extract source info.
-    
-    Args:
-        chunks_with_scores: List of (chunk_text, confidence_score) tuples
-        
-    Returns:
-        Tuple of (context_prompt_text, sources_list)
-    """
-    sources = []
-    context_parts = []
-    
-    for idx, (chunk, confidence) in enumerate(chunks_with_scores):
-        context_parts.append(f"[Source {idx + 1}] {chunk}")
-        sources.append({
-            "chunk": chunk[:500] + "..." if len(chunk) > 500 else chunk,  # Truncate for display
-            "confidence": round(confidence, 3),
-            "index": idx + 1
-        })
-    
-    context_prompt = "\n\n".join(context_parts)
-    return context_prompt, sources
+# Patient profiles: one document per patient, so QnA can find patients by what's in
+# their record ("allergic to penicillin", "works as a teacher").
+PATIENT_COLLECTION_NAME = "patient_profiles"
+
+
+def get_patient_collection():
+    if chroma_client is None:
+        raise RuntimeError("ChromaDB client is not initialized.")
+    return chroma_client.get_or_create_collection(
+        name=PATIENT_COLLECTION_NAME, metadata={"hnsw:space": "cosine"})
+
+
+def sync_patient_profiles(docs: Dict[str, str]) -> Dict[str, int]:
+    """Make the patient index match {username: profile_text}. Only changed profiles are
+    re-embedded (content hash in metadata); patients no longer registered are removed."""
+    import hashlib
+    if chroma_client is None:
+        return {"upserted": 0, "removed": 0}
+    col = get_patient_collection()
+    existing = col.get(include=["metadatas"]) or {}
+    have = {i: (m or {}).get("hash") for i, m in zip(existing.get("ids") or [], existing.get("metadatas") or [])}
+    want = {f"patient::{u}": (u, t, hashlib.sha1(t.encode("utf-8")).hexdigest()) for u, t in docs.items()}
+
+    changed = [(pid, u, t, h) for pid, (u, t, h) in want.items() if have.get(pid) != h]
+    if changed:
+        col.upsert(ids=[c[0] for c in changed], documents=[c[2] for c in changed],
+                   metadatas=[{"username": c[1], "hash": c[3], "kind": "patient_profile",
+                               "updated_at": datetime.utcnow().isoformat()} for c in changed])
+    stale = [pid for pid in have if pid not in want]
+    if stale:
+        col.delete(ids=stale)
+    if changed or stale:
+        log.info(f"Patient index synced: {len(changed)} upserted, {len(stale)} removed")
+    return {"upserted": len(changed), "removed": len(stale)}
+
+
+def query_patient_profiles(question: str, top_k: int = 3) -> List[Tuple[str, float, str]]:
+    """Retrieve (profile_text, similarity, username) for the most relevant patients."""
+    if chroma_client is None:
+        return []
+    try:
+        col = get_patient_collection()
+        n = col.count()
+        if not n:
+            return []
+        res = col.query(query_texts=[question], n_results=min(top_k, n),
+                        include=["documents", "distances", "metadatas"])
+        if not res or not res.get("documents") or not res["documents"][0]:
+            return []
+        to_sim = _distance_converter(col)
+        return [(d, max(0.0, min(1.0, to_sim(float(dist)))), (m or {}).get("username", ""))
+                for d, dist, m in zip(res["documents"][0], res["distances"][0], res["metadatas"][0])]
+    except Exception as e:
+        log.error(f"Error querying patient profiles: {e}")
+        return []
 
 
 def rerank_chunks(question: str, chunks_with_scores: List[Tuple[str, float]]) -> List[Tuple[str, float]]:
-    """Lightweight reranker that adjusts confidence based on lexical overlap with the question.
-
-    This function is designed to be fast and dependency-free: it computes a small lexical
-    overlap score and blends it with the original confidence returned from the vector store.
-
-    The output is a newly sorted list of (chunk_text, adjusted_confidence) sorted by
-    adjusted_confidence descending.
+    """
+    Hybrid re-ranker: blends vector similarity (70%) with lexical keyword overlap (30%)
+    and applies a small conciseness boost.
     """
     if not chunks_with_scores:
         return []
 
-    q_words = set([w for w in (question or '').lower().split() if len(w) > 2])
-
+    q_words = set(w for w in (question or "").lower().split() if len(w) > 2)
     reranked = []
+
     for chunk, orig_conf in chunks_with_scores:
-        chunk_words = set([w for w in chunk.lower().split() if len(w) > 2])
-        # lexical overlap ratio
+        chunk_words = set(w for w in chunk.lower().split() if len(w) > 2)
         overlap = 0.0
         if q_words:
             overlap = len(q_words.intersection(chunk_words)) / max(1, len(q_words.union(chunk_words)))
 
-        # Blend original confidence (weight 0.7) and overlap (weight 0.3)
+        # 70% vector confidence + 30% keyword overlap
         adjusted = float(orig_conf) * 0.7 + float(overlap) * 0.3
 
-        # Slight boost for short chunks (prefer concise, high-density snippets)
-        try:
-            token_count = count_tokens(chunk)
-            if token_count < 60:
-                adjusted += 0.03
-        except Exception:
-            pass
+        # Minor boost for concise snippets
+        if count_tokens(chunk) < 60:
+            adjusted += 0.03
 
-        # Clamp between 0 and 1
         adjusted = max(0.0, min(1.0, adjusted))
         reranked.append((chunk, adjusted))
 
-    # Sort by adjusted confidence descending
     reranked.sort(key=lambda x: x[1], reverse=True)
     return reranked
+
+
+def build_context_prompt(chunks_with_scores: List[Tuple[str, float]]) -> Tuple[str, List[Dict]]:
+    """Format retrieved chunks into a prompt context and citation sources."""
+    sources = []
+    context_parts = []
+
+    for idx, (chunk, confidence) in enumerate(chunks_with_scores):
+        context_parts.append(f"[Source {idx + 1}] {chunk}")
+        sources.append({
+            "chunk": chunk[:500] + "..." if len(chunk) > 500 else chunk,
+            "confidence": round(confidence, 3),
+            "index": idx + 1
+        })
+
+    context_prompt = "\n\n".join(context_parts)
+    return context_prompt, sources
+
+
 def apply_guardrails(question: str, answer: str) -> Tuple[str, List[str]]:
-    """Apply lightweight guardrails to an LLM-generated answer.
-
-    Returns the (possibly unchanged) answer and a list of warnings describing
-    potential problems (PII, low confidence, or requests for medical advice).
-    """
-
+    """Check LLM answer against clinical guardrails (PII, hallucinations, medical advice)."""
     warnings: List[str] = []
-    modified_answer = answer
+    q_lower = (question or "").lower()
+    a_lower = (answer or "").lower()
 
-    # Guardrail 1: Detect potential PII requests
+    # Guardrail 1: PII Protection
     pii_keywords = ["phone", "address", "ssn", "social security", "credit card", "bank account", "password"]
-    if any(keyword in (question or '').lower() for keyword in pii_keywords):
-        warnings.append("⚠️ Question may request PII. Ensure answer doesn't contain sensitive personal information.")
+    if any(k in q_lower for k in pii_keywords):
+        warnings.append("⚠️ Question may request PII. Sensitive personal information is restricted.")
 
-    # Guardrail 2: Low-information/hallucination indicators in the LLM answer
-    low_info_indicators = ["i don't have information", "not mentioned", "i could not find", "no relevant"]
-    if any(ind in (answer or '').lower() for ind in low_info_indicators):
-        warnings.append("ℹ️ Answer indicates limited information; rely on the provided session context.")
+    # Guardrail 2: Hallucination / Missing Info Indicator
+    low_info = ["i don't have information", "not mentioned", "i could not find", "no relevant"]
+    if any(k in a_lower for k in low_info):
+        warnings.append("ℹ️ Answer indicates limited session information.")
 
-    # Guardrail 3: Medical advice safety note
-    medical_keywords = ["diagnose", "prescribe", "treatment", "medication"]
-    if any(keyword in (question or '').lower() for keyword in medical_keywords):
-        warnings.append("⚠️ Medical advice: This is AI-assisted analysis, not medical advice. Consult a healthcare provider.")
+    # Guardrail 3: Clinical Disclaimer
+    med_keywords = ["diagnose", "prescribe", "treatment", "medication"]
+    if any(k in q_lower for k in med_keywords):
+        warnings.append("⚠️ Medical advice: This is AI-assisted clinical analysis. Consult a licensed provider.")
 
-    return modified_answer, warnings
+    return answer, warnings
 
 
 def clear_transcript_embeddings(transcript_id: str) -> bool:
-    """Clear all embeddings for a specific transcript from ChromaDB."""
+    """Delete all embeddings for a specific transcript from ChromaDB."""
     if chroma_client is None:
         return False
     try:
@@ -465,77 +388,147 @@ def clear_transcript_embeddings(transcript_id: str) -> bool:
         log.info(f"Cleared embeddings for transcript {transcript_id}")
         return True
     except Exception as e:
-        log.exception(f"Error clearing embeddings: {e}")
+        log.error(f"Error clearing embeddings: {e}")
         return False
 
 
 def list_stored_transcripts() -> List[str]:
-    """List all transcript IDs currently stored in ChromaDB."""
+    """Return all unique transcript IDs stored in ChromaDB."""
     if chroma_client is None:
         return []
     try:
         collection = get_collection()
-        all_data = collection.get(include=["metadatas"]) or {}
-        metadatas = all_data.get("metadatas") if isinstance(all_data.get("metadatas"), list) else all_data
-        if not metadatas:
-            return []
-        transcript_ids = list({m.get("transcript_id") for m in metadatas if isinstance(m, dict) and m.get("transcript_id")})
-        return transcript_ids
+        data = collection.get(include=["metadatas"]) or {}
+        metadatas = data.get("metadatas") or []
+        return list({m.get("transcript_id") for m in metadatas if isinstance(m, dict) and m.get("transcript_id")})
     except Exception as e:
-        log.exception(f"Error listing transcripts: {e}")
+        log.error(f"Error listing transcripts: {e}")
         return []
 
 
 def strip_timestamps_and_labels(text: str) -> str:
-    """Remove common timestamp patterns and speaker labels from a text snippet.
-
-    This tries a few heuristics: remove [hh:mm:ss] or [mm:ss] style stamps, remove
-    leading 'Therapist:' or 'Client:' labels, and collapse extra whitespace.
-    """
+    """Remove speaker labels and bracketed timestamps from transcript text."""
     if not text:
         return text
-    import re
 
-    # Remove bracketed timestamps like [00:00:06] or [0:00:06]
+    # Remove timestamps like [00:00:06]
     text = re.sub(r"\[\d{1,2}:\d{2}:?\d{0,2}\]", "", text)
-
-    # Remove leading speaker labels (Therapist:, Client:, Dr., etc.)
-    text = re.sub(r"^(Therapist|Client|Dr\.?|Therapist:)[:\s-]*", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"^(Therapist|Client|Dr)\b[:\s-]*", "", text, flags=re.IGNORECASE)
-
-    # Remove inline speaker prefixes like 'Therapist: ...' within text
-    text = re.sub(r"\b(Therapist|Client|Dr\.|Dr)\s*:\s*", "", text)
-
-    # Collapse multiple spaces/newlines
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
+    # Remove speaker prefixes
+    text = re.sub(r"\b(Therapist|Client|Doctor|Patient|Dr\.?)\s*:\s*", "", text, flags=re.IGNORECASE)
+    # Collapse extra whitespace
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def stitch_paragraph_from_sources(sources: List[Dict], max_sentences: int = 6) -> str:
-    """Create a single-paragraph summary by joining the top sources.
-
-    - Strips timestamps and labels from each source chunk
-    - Picks the first N high-confidence sources and joins them into a coherent paragraph
-    - Attempts to truncate cleanly at sentence boundaries
-    """
+    """Offline extractive fallback: stitch clean sentences from top sources into a summary."""
     if not sources:
         return ""
 
     cleaned = []
     for s in sources:
-        chunk = s.get('chunk', '')
-        text = strip_timestamps_and_labels(chunk)
+        text = strip_timestamps_and_labels(s.get("chunk", ""))
         if text:
             cleaned.append(text)
         if len(cleaned) >= max_sentences:
             break
 
-    # Join with spaces and attempt to keep it to one paragraph
-    paragraph = ' '.join(cleaned)
-
-    # Optionally truncate to a reasonable length
+    paragraph = " ".join(cleaned)
     if len(paragraph) > 1200:
-        paragraph = paragraph[:1200].rsplit('.', 1)[0] + '.'
-
+        paragraph = paragraph[:1200].rsplit(".", 1)[0] + "."
     return paragraph
 
+
+# Offline answers
+_QA_STOP = set("""a an the of for to in on at is are was were be been what which who whom how why when where
+did does do has have had i you he she they we it this that there and or but with about from as by
+tell me please session therapist client patient doctor say said mention mentioned""".split())
+_SPEAKER_RE = re.compile(r"^\s*(?:\[\d{1,2}:\d{2}(?::\d{2})?\]\s*)?(Therapist|Client|Doctor|Patient|Dr\.?)\s*:\s*", re.I)
+_qa_ef = None
+_QA_SYNONYMS = [
+    (r"\bhomework|assignment|tasks?\b", "action items this week practice focus on journaling"),
+    (r"\bmedic|meds?\b|drug|pill", "prescribe prescription mg tablet dose take"),
+    (r"\bplan\b|next steps?|follow[- ]?up", "next week next session focus on recommend continue"),
+    (r"\bsleep|insomnia", "sleeping night bed tired exhausted"),
+    (r"\bstress|anxi|worr", "stress anxiety overwhelmed hectic"),
+    (r"\bsupport|family|husband|wife|partner", "support husband wife family encouraging"),
+]
+
+
+def _sentence_embedder():
+    """Same local MiniLM model that ChromaDB uses."""
+    global _qa_ef
+    if _qa_ef is None:
+        try:
+            from chromadb.utils import embedding_functions
+            _qa_ef = embedding_functions.DefaultEmbeddingFunction()
+        except Exception:
+            _qa_ef = False
+    return _qa_ef or None
+
+
+def _qa_terms(text: str) -> set:
+    return {w[:5] for w in re.findall(r"[a-z0-9']+", text.lower()) if w not in _QA_STOP and len(w) > 2}
+
+
+def answer_from_chunks(question: str, chunks_with_scores: List[Tuple[str, float]], max_sentences: int = 3,
+                       min_score: float = 0.2) -> str:
+    """Pick the sentences that best answer the question and say who said them.
+    Returns "" when nothing in the chunks is a good match."""
+    units = []  # (order, speaker, sentence)
+    for chunk, _ in chunks_with_scores or []:
+        speaker = ""
+        for line in chunk.splitlines():
+            m = _SPEAKER_RE.match(line)
+            if m:
+                who = m.group(1).lower()
+                speaker = "therapist" if who in ("therapist", "doctor", "dr", "dr.") else "client"
+                line = line[m.end():]
+            for sent in re.split(r"(?<=[.!?])\s+", line.strip()):
+                sent = sent.strip()
+                if len(sent.split()) >= 4 and not any(sent == u[2] for u in units):
+                    units.append((len(units), speaker, sent))
+    if not units:
+        return ""
+
+    # so "homework" also matches "action items", "meds" matches "prescribe", etc.
+    expanded = question
+    for pat, extra in _QA_SYNONYMS:
+        if re.search(pat, question, re.I):
+            expanded += " " + extra
+    q_terms = _qa_terms(expanded)
+    lex = [len(q_terms & _qa_terms(s)) / max(1, len(q_terms)) for _, _, s in units]
+    ef = _sentence_embedder()
+    if ef is not None:
+        import numpy as np
+        vecs = np.array(ef([expanded] + [s for _, _, s in units]), dtype=float)
+        vecs /= np.linalg.norm(vecs, axis=1, keepdims=True) + 1e-9
+        sem = list(vecs[1:] @ vecs[0])
+    else:
+        sem = [0.0] * len(units)
+    asks_therapist = bool(re.search(r"\b(therapist|doctor|recommend|suggest|advise|plan|prescrib|homework|assign|give|gave|given)", question, re.I))
+    asks_client = bool(re.search(r"\b(client|patient|feel|felt|report|said she|said he|complain)", question, re.I))
+    scored = []
+    for (i, spk, s), se, lx in zip(units, sem, lex):
+        score = 0.7 * float(se) + 0.3 * lx
+        if s.endswith("?"):
+            score -= 0.15  # questions don't usually answer questions
+        if asks_therapist and not asks_client:
+            score += 0.05 if spk == "therapist" else -0.1  # plan/advice questions
+        elif asks_client and not asks_therapist:
+            score += 0.05 if spk == "client" else 0.0
+        scored.append((score, i, spk, s))
+    scored.sort(reverse=True)
+    best = scored[0][0]
+    if best < min_score:
+        return ""
+    chosen = sorted([x for x in scored[:max_sentences] if x[0] >= best * 0.8], key=lambda x: x[1])
+
+    parts, last = [], None
+    for _, _, spk, s in chosen:
+        who = {"therapist": "The therapist", "client": "The client"}.get(spk, "")
+        if who and spk != last:
+            parts.append(f'{who} said: "{s}"')
+        else:
+            parts.append(f'"{s}"' if who else s)
+        last = spk
+    return " ".join(parts)

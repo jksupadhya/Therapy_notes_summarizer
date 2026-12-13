@@ -36,6 +36,8 @@ interface SessionState {
   medications: MedicationEntry[];
   setMedications: (meds: MedicationEntry[]) => void;
   addMedications: (meds: MedicationEntry[]) => void;
+  selectedPatient: { username: string; name: string } | null;
+  setSelectedPatient: (p: { username: string; name: string } | null) => void;
 }
 
 const SessionContext = createContext<SessionState | undefined>(undefined);
@@ -57,6 +59,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [linkedAppointment, setLinkedAppointment] = useState<Appointment | null>(null);
   const [riskFlags, setRiskFlags] = useState<RiskFlag[]>([]);
   const [medications, setMedications] = useState<MedicationEntry[]>([]);
+  const [selectedPatient, setSelectedPatient] = useState<{ username: string; name: string } | null>(null);
 
   const setTranscript = (t: string) => {
     localStorage.setItem(T_KEY, t);
@@ -92,7 +95,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         qnaHistory, addQnA, clearQnA,
         linkedAppointment, setLinkedAppointment,
         riskFlags, setRiskFlags,
-        medications, setMedications, addMedications,
+        medications, setMedications, addMedications, selectedPatient, setSelectedPatient,
       }}
     >
       {children}

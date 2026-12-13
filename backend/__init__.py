@@ -6,13 +6,17 @@ on a different port) can call the API.
 """
 
 import os
-
+from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-# Load .env so the API honors APP_USERNAME/APP_PASSWORD, Azure keys, etc.
-load_dotenv()
+# Load root .env so the API honors APP_USERNAME/APP_PASSWORD, Azure keys, MongoDB URI, etc.
+_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+if _ENV_PATH.is_file():
+    load_dotenv(_ENV_PATH)
+else:
+    load_dotenv()
 
 __all__ = ["app"]
 

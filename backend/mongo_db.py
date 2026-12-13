@@ -1,16 +1,28 @@
 
 import os
+import time
 import uuid
 import logging
 from datetime import datetime, timedelta
 import re
+from pathlib import Path
 from typing import Optional, Dict, List, Any
+from dotenv import load_dotenv
+
+# Ensure root .env is loaded regardless of working directory
+_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+if _ENV_PATH.is_file():
+    load_dotenv(_ENV_PATH)
+else:
+    load_dotenv()
 
 log = logging.getLogger("mongo_db")
 
 _client = None
 _db = None
 _is_connected = False
+_last_failed_at = 0.0
+RETRY_AFTER_SECONDS = 60  # after a failed connect, don't make every request wait on another attempt
 
 
 def get_mongo_uri() -> str:
@@ -29,16 +41,33 @@ def is_connected() -> bool:
     if _is_connected and _db is not None:
         return True
     
-    uri = get_mongo_uri()
-    if not uri:
+    if not get_mongo_uri() or time.monotonic() - _last_failed_at < RETRY_AFTER_SECONDS:
         return False
-        
     return init_mongo()
+
+
+def _harden_dns() -> None:
+    """`mongodb+srv://` needs a DNS SRV lookup. On some Windows networks dnspython reads an invalid
+    nameserver (0.0.0.0) and gives up after ~11s when the router is slow, so the first connect fails
+    and the API then serves empty lists. Skip invalid servers and wait longer. Optional extra servers:
+    MONGODB_DNS_SERVERS=8.8.8.8,1.1.1.1 (comma separated)."""
+    try:
+        import dns.resolver
+        r = dns.resolver.Resolver()
+        servers = [n for n in r.nameservers if n not in ("0.0.0.0", "::", "::0")]
+        servers += [x.strip() for x in os.getenv("MONGODB_DNS_SERVERS", "").split(",") if x.strip()]
+        if servers:
+            r.nameservers = servers
+        r.timeout = 5.0
+        r.lifetime = 30.0
+        dns.resolver.default_resolver = r
+    except Exception as e:  # dnspython missing or unreadable config: keep the defaults
+        log.debug(f"[MongoDB Atlas] DNS tuning skipped: {e}")
 
 
 def init_mongo() -> bool:
     """Initialize connection to MongoDB Atlas, create indexes and seed default clinical data."""
-    global _client, _db, _is_connected
+    global _client, _db, _is_connected, _last_failed_at
     uri = get_mongo_uri()
     if not uri:
         _is_connected = False
@@ -46,9 +75,10 @@ def init_mongo() -> bool:
 
     try:
         from pymongo import MongoClient
+        _harden_dns()
 
         log.info("[MongoDB Atlas] Connecting to cluster...")
-        _client = MongoClient(uri, serverSelectionTimeoutMS=30000, connectTimeoutMS=30000)
+        _client = MongoClient(uri, serverSelectionTimeoutMS=15000, connectTimeoutMS=30000)
         
         # Verify connection
         _client.admin.command("ping")
@@ -61,7 +91,8 @@ def init_mongo() -> bool:
         _seed_defaults_if_empty()
         return True
     except Exception as e:
-        log.warning(f"[MongoDB Atlas] Connection failed ({e}). ")
+        log.warning(f"[MongoDB Atlas] Connection failed ({e}). Retrying in {RETRY_AFTER_SECONDS}s.")
+        _last_failed_at = time.monotonic()
         _is_connected = False
         _client = None
         _db = None
@@ -121,6 +152,11 @@ def _ensure_indexes():
         _db.transactions.create_index("invoice_number", unique=True)
         _db.transactions.create_index("patient_username")
         _db.security_audit_logs.create_index("created_at")
+        _db.patient_notes.create_index("patient_username")
+        _db.patient_notes.create_index("id", unique=True)
+        _db.patient_notes.create_index("created_at")
+        _db.patient_documents.create_index("username")
+        _db.patient_documents.create_index("id", unique=True)
     except Exception as e:
         log.warning(f"[MongoDB Atlas] Index creation error: {e}")
 
@@ -240,6 +276,36 @@ def _seed_defaults_if_empty():
                     "instructions": "Max 2 tablets per 24 hours.",
                     "prescribed_by": "Dr. Alex Admin",
                     "created_at": now
+                },
+                {
+                    "id": "med-103",
+                    "username": "j k",
+                    "medication_name": "Sertraline (Zoloft)",
+                    "dosage": "50 mg",
+                    "frequency": "Once daily in morning",
+                    "instructions": "Take with food. Monitor for mild nausea and mood stabilization.",
+                    "prescribed_by": "Dr. Alex Admin",
+                    "created_at": now
+                },
+                {
+                    "id": "med-104",
+                    "username": "j k",
+                    "medication_name": "Propranolol",
+                    "dosage": "20 mg",
+                    "frequency": "As needed (PRN) 1h before anxiety triggers",
+                    "instructions": "Take 1 tablet before stressful presentations or acute anxiety triggers. Monitor heart rate.",
+                    "prescribed_by": "Dr. Alex Admin",
+                    "created_at": now
+                },
+                {
+                    "id": "med-105",
+                    "username": "j k",
+                    "medication_name": "Dolo 650 (Paracetamol)",
+                    "dosage": "650 mg",
+                    "frequency": "Every 6-8 hours as needed",
+                    "instructions": "For tension headache or fever. Max 3g daily.",
+                    "prescribed_by": "Dr. Alex Admin",
+                    "created_at": now
                 }
             ])
 
@@ -254,6 +320,40 @@ def _seed_defaults_if_empty():
                 "notes": "Feeling much better after practicing breathing techniques.",
                 "created_at": now
             })
+
+        if _db.patient_notes.count_documents({}) == 0:
+            _db.patient_notes.insert_many([
+                {
+                    "id": "note-101",
+                    "note_id": "note-101",
+                    "patient_username": "patient_alex",
+                    "patient_name": "Alex Johnson",
+                    "therapist_username": "doctor",
+                    "title": "Intake and Anxiety Evaluation (SOAP)",
+                    "note_type": "soap",
+                    "soap": "### SUBJECTIVE\n- Patient reports persistent anxiety, work stress, and insomnia over the past 3 weeks.\n- Stated feeling overwhelmed during morning meetings.\n\n### OBJECTIVE\n- Alert and oriented x4. Speech clear, motor restlessness noted.\n- Vitals: BP 122/80 mmHg, HR 78 bpm.\n\n### ASSESSMENT\n- Presentation consistent with Generalized Anxiety Disorder (GAD).\n- Coping mechanisms under strain, good insight into stressors.\n\n### PLAN\n- Initiate CBT thought records.\n- Practice diaphragmatic breathing 10 mins twice daily.\n- Schedule follow-up visit in 2 weeks.",
+                    "birp": "### BEHAVIOR\n- Patient engaged attentively, discussing anxiety symptoms.\n\n### INTERVENTION\n- Psychoeducation on cognitive distortions and breathing regulation.\n\n### RESPONSE\n- Receptive to mindfulness exercises; acknowledged catastrophizing tendencies.\n\n### PLAN\n- Complete weekly anxiety tracking worksheet.",
+                    "summary": "Initial evaluation for Alex Johnson addressing work-related stress and sleep disruption. Diagnostic impression indicates Generalized Anxiety Disorder. CBT plan established.",
+                    "transcript": "Doctor: Hello Alex, what brings you in today?\nPatient: I have had persistent anxiety and trouble sleeping for three weeks due to work stress.\nDoctor: BP is 122/80. Let us start CBT thought journaling and diaphragmatic breathing.",
+                    "created_at": now,
+                    "updated_at": now
+                },
+                {
+                    "id": "note-102",
+                    "note_id": "note-102",
+                    "patient_username": "sarah_m",
+                    "patient_name": "Sarah Miller",
+                    "therapist_username": "doctor",
+                    "title": "Follow-up Mood and Coping Session (BIRP)",
+                    "note_type": "birp",
+                    "soap": "### SUBJECTIVE\n- Sarah reports noticeable mood improvement following medication adjustment.\n- Sleeping 7 hours per night consistently.\n\n### OBJECTIVE\n- Affect bright, cooperative, calm posture.\n- Normal psychomotor tone, coherent thought flow.\n\n### ASSESSMENT\n- Major Depressive Disorder in partial remission with positive pharmacotherapy response.\n\n### PLAN\n- Maintain current Sertraline 50mg daily.\n- Continue behavioral activation and daily walking routine.\n- Next session in 3 weeks.",
+                    "birp": "### BEHAVIOR\n- Sarah presented with calm affect, engaged posture, and coherent thought flow.\n\n### INTERVENTION\n- Clinician reviewed sleep hygiene logs and facilitated behavioral activation planning.\n\n### RESPONSE\n- Sarah expressed satisfaction with improved sleep and renewed interest in creative hobbies.\n\n### PLAN\n- Continue daily 20-minute walking routine and maintain current pharmacotherapy regimen.",
+                    "summary": "Follow-up consultation for Sarah Miller showing sustained mood elevation, improved sleep duration, and positive response to behavioral activation.",
+                    "transcript": "Doctor: How have things been since our last visit, Sarah?\nPatient: Much better, I am sleeping 7 hours a night and feeling more energetic.\nDoctor: Excellent progress. Continue current routine and follow up in three weeks.",
+                    "created_at": now,
+                    "updated_at": now
+                }
+            ])
 
         if _db.transactions.count_documents({}) == 0:
             _db.transactions.insert_many([
@@ -313,7 +413,8 @@ def _seed_defaults_if_empty():
 # -----------------------------------------------------------------------------
 # User & Authentication Functions
 # -----------------------------------------------------------------------------
-def create_user(username: str, password: str, name: str, role: str, email: Optional[str] = None) -> Dict[str, Any]:
+def create_user(username: str, password: str, name: str, role: str, email: Optional[str] = None,
+                profile: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if _db is None:
         raise RuntimeError("MongoDB Atlas not connected")
     clean_username = username.lower().strip()
@@ -333,6 +434,8 @@ def create_user(username: str, password: str, name: str, role: str, email: Optio
         "email": email or "",
         "created_at": now
     }
+    if profile:
+        doc["profile"] = profile
     _db.users.insert_one(doc)
     return {
         "id": user_id,
@@ -349,6 +452,12 @@ def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
     clean_username = username.lower().strip()
     user = _db.users.find_one({"$or": [{"username": clean_username}, {"email": clean_username}]})
     if user and verify_password(password, user.get("password_hash", "")):
+        if not user.get("password_hash", "").startswith(("$2a$", "$2b$")):
+            try:  # upgrade a legacy SHA-256 hash to bcrypt now that we know the password
+                import bcrypt  # noqa: F401
+                _db.users.update_one({"_id": user["_id"]}, {"$set": {"password_hash": hash_password(password)}})
+            except Exception:
+                pass
         return {
             "id": user["id"],
             "username": user["username"],
@@ -423,6 +532,54 @@ def reset_user_password(username: str, new_password: str) -> bool:
     return res.matched_count > 0
 
 
+def update_patient_profile(username: str, profile: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Merge validated profile fields into a patient's record. Returns the new profile or None."""
+    if _db is None:
+        return None
+    clean_username = (username or "").lower().strip()
+    user = _db.users.find_one({"username": clean_username, "role": "patient"}, {"profile": 1})
+    if not user:
+        return None
+    merged = {**(user.get("profile") or {}), **profile}
+    _db.users.update_one({"username": clean_username}, {"$set": {"profile": merged}})
+    return merged
+
+
+def set_user_photo(username: str, photo: str) -> bool:
+    """Store (or clear, with "") a user's profile picture as a small data URL."""
+    if _db is None:
+        return False
+    clean_username = (username or "").lower().strip()
+    op = {"$set": {"photo": photo}} if photo else {"$unset": {"photo": ""}}
+    return _db.users.update_one({"username": clean_username}, op).matched_count > 0
+
+
+def get_doctor_profile(username: str) -> Optional[Dict[str, Any]]:
+    """A clinician's own record: name, email, photo and professional profile. None if not found."""
+    if _db is None:
+        return None
+    clean_username = (username or "").lower().strip()
+    u = _db.users.find_one({"username": clean_username, "role": {"$ne": "patient"}},
+                           {"_id": 0, "name": 1, "email": 1, "photo": 1, "doctor_profile": 1, "username": 1})
+    if not u:
+        return None
+    return {"username": u["username"], "name": u.get("name", ""), "email": u.get("email", ""),
+            "photo": u.get("photo", ""), "profile": u.get("doctor_profile") or {}}
+
+
+def update_doctor_profile(username: str, profile: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Merge validated fields into a clinician's professional profile. Returns the merged profile."""
+    if _db is None:
+        return None
+    clean_username = (username or "").lower().strip()
+    u = _db.users.find_one({"username": clean_username, "role": {"$ne": "patient"}}, {"doctor_profile": 1})
+    if not u:
+        return None
+    merged = {**(u.get("doctor_profile") or {}), **profile}
+    _db.users.update_one({"username": clean_username}, {"$set": {"doctor_profile": merged}})
+    return merged
+
+
 def get_all_patients_summary() -> List[Dict[str, Any]]:
     if _db is None:
         return []
@@ -446,6 +603,8 @@ def get_all_patients_summary() -> List[Dict[str, Any]]:
             "name": p.get("name"),
             "email": p.get("email"),
             "registered_at": p.get("created_at"),
+            "profile": p.get("profile") or {},
+            "photo": p.get("photo") or "",
             "latest_checkin": chk,
             "next_appointment": appt,
             "goals": {
@@ -518,6 +677,34 @@ def get_patient_goals(username: str) -> List[Dict[str, Any]]:
     if _db is None:
         return []
     return list(_db.patient_goals.find({"username": username}, {"_id": 0}).sort("created_at", -1))
+
+
+def add_patient_goal(username: str, title: str, description: str = "", category: str = "General",
+                     due_date: str = "", assigned_by: str = "", source: str = "manual") -> Dict[str, Any]:
+    """Therapist assigns a homework / care-plan item (shown in the patient's 'My Therapy Homework')."""
+    if _db is None:
+        raise RuntimeError("MongoDB Atlas not connected")
+    doc = {
+        "id": f"goal-{uuid.uuid4().hex[:8]}",
+        "username": username.strip(),
+        "title": title.strip(),
+        "description": (description or "").strip(),
+        "category": category or "General",
+        "due_date": due_date or "",
+        "status": "pending",
+        "assigned_by": assigned_by or "",
+        "source": source,  # "manual" | "session"
+        "created_at": datetime.utcnow().isoformat(),
+    }
+    _db.patient_goals.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+def delete_patient_goal(goal_id: str) -> bool:
+    if _db is None:
+        return False
+    return _db.patient_goals.delete_one({"id": goal_id}).deleted_count > 0
 
 
 def toggle_patient_goal(goal_id: str, username: str) -> Optional[Dict[str, Any]]:
@@ -844,3 +1031,126 @@ def delete_transaction(tx_id: str) -> bool:
         return False
     res = _db.transactions.delete_one({"id": tx_id})
     return res.deleted_count > 0
+
+
+# -----------------------------------------------------------------------------
+# Patient Summarized Clinical Notes (Per-Patient SOAP / BIRP / Summaries)
+# -----------------------------------------------------------------------------
+def save_patient_note(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Saves or updates a separate clinical summarized note for a specific patient."""
+    if _db is None:
+        raise RuntimeError("MongoDB Atlas not connected")
+    note_id = data.get("note_id") or data.get("id") or str(uuid.uuid4())
+    now = datetime.utcnow().isoformat()
+
+    p_username = str(data.get("patient_username", "")).strip()
+    p_name = str(data.get("patient_name", "")).strip()
+    if not p_name and p_username:
+        u = _db.users.find_one({"username": p_username}, {"name": 1})
+        if u and u.get("name"):
+            p_name = u["name"]
+
+    doc = {
+        "id": note_id,
+        "note_id": note_id,
+        "patient_username": p_username,
+        "patient_name": p_name or p_username,
+        "therapist_username": str(data.get("therapist_username", "")).strip(),
+        "title": str(data.get("title") or "Session Clinical Summary").strip(),
+        "note_type": str(data.get("note_type", "soap")).lower(),
+        "summary": data.get("summary", ""),
+        "soap": data.get("soap", ""),
+        "birp": data.get("birp", ""),
+        "combined_note": data.get("combined_note", ""),
+        "transcript": data.get("transcript", ""),
+        "created_at": data.get("created_at") or now,
+        "updated_at": now
+    }
+    _db.patient_notes.update_one({"id": note_id}, {"$set": doc}, upsert=True)
+    saved = _db.patient_notes.find_one({"id": note_id}, {"_id": 0})
+    return saved or doc
+
+
+def get_patient_notes(patient_username: Optional[str] = None, therapist_username: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Retrieves all clinical summarized notes, optionally filtered by patient or therapist."""
+    if _db is None:
+        return []
+    q = {}
+    if patient_username:
+        q["patient_username"] = patient_username
+    if therapist_username:
+        q["therapist_username"] = therapist_username
+    return list(_db.patient_notes.find(q, {"_id": 0}).sort("created_at", -1))
+
+
+def get_patient_note_by_id(note_id: str) -> Optional[Dict[str, Any]]:
+    """Fetches a single clinical summarized note by its unique ID."""
+    if _db is None:
+        return None
+    return _db.patient_notes.find_one({"$or": [{"id": note_id}, {"note_id": note_id}]}, {"_id": 0})
+
+
+def update_patient_note(note_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Updates fields on an existing clinical note."""
+    if _db is None:
+        return None
+    now = datetime.utcnow().isoformat()
+    fields = {k: v for k, v in data.items() if k not in ("_id", "id", "note_id")}
+    fields["updated_at"] = now
+    _db.patient_notes.update_one({"$or": [{"id": note_id}, {"note_id": note_id}]}, {"$set": fields})
+    return get_patient_note_by_id(note_id)
+
+
+def delete_patient_note(note_id: str) -> bool:
+    """Deletes a clinical summarized note."""
+    if _db is None:
+        return False
+    res = _db.patient_notes.delete_one({"$or": [{"id": note_id}, {"note_id": note_id}]})
+    return res.deleted_count > 0
+
+
+# -----------------------------------------------------------------------------
+# Patient documents (lab reports etc. uploaded from the patient's profile)
+# -----------------------------------------------------------------------------
+def add_patient_document(username: str, filename: str, content_type: str, data: bytes,
+                         title: str = "", category: str = "Lab report", uploaded_by: str = "") -> Dict[str, Any]:
+    if _db is None:
+        raise RuntimeError("MongoDB Atlas not connected")
+    from bson.binary import Binary
+    doc = {
+        "id": f"doc-{uuid.uuid4().hex[:10]}",
+        "username": username.lower().strip(),
+        "filename": filename,
+        "title": (title or filename).strip()[:120],
+        "category": category,
+        "content_type": content_type,
+        "size": len(data),
+        "data": Binary(data),
+        "uploaded_by": uploaded_by,
+        "uploaded_at": datetime.utcnow().isoformat(),
+    }
+    _db.patient_documents.insert_one(doc)
+    return {k: v for k, v in doc.items() if k not in ("_id", "data")}
+
+
+def list_patient_documents(username: str) -> List[Dict[str, Any]]:
+    if _db is None:
+        return []
+    return list(_db.patient_documents.find({"username": username.lower().strip()},
+                                           {"_id": 0, "data": 0}).sort("uploaded_at", -1))
+
+
+def get_patient_document(doc_id: str) -> Optional[Dict[str, Any]]:
+    """Full document including its bytes (`data`)."""
+    if _db is None:
+        return None
+    doc = _db.patient_documents.find_one({"id": doc_id}, {"_id": 0})
+    if doc and doc.get("data") is not None:
+        doc["data"] = bytes(doc["data"])
+    return doc
+
+
+def delete_patient_document(doc_id: str, username: str) -> bool:
+    if _db is None:
+        return False
+    return _db.patient_documents.delete_one({"id": doc_id, "username": username.lower().strip()}).deleted_count > 0

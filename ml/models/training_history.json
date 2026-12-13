@@ -1,0 +1,1651 @@
+[
+  {
+    "id": "train_1794852478",
+    "model_name": "section_random_forest.joblib",
+    "scheme": "SECTION",
+    "algorithm": "random_forest",
+    "samples_trained": 1042,
+    "duration_seconds": 5.07,
+    "validation_accuracy": 72.09,
+    "f1_weighted": 71.84,
+    "precision_weighted": 76.0,
+    "recall_weighted": 72.09,
+    "saved_path": "D:\\react\\Therapy_notes_summarizer\\models\\section_random_forest.joblib",
+    "timestamp": "2026-11-16T18:07:58.957010"
+  },
+  {
+    "trained_at": "2026-11-21T18:49:55",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "train_sentences": 9049,
+        "results": {
+          "validation": {
+            "accuracy": 0.755,
+            "balanced_f1": 0.3851
+          },
+          "test (MEDIQA-Chat)": {
+            "accuracy": 0.7797,
+            "balanced_f1": 0.4107
+          },
+          "test (MEDIQA-Sum)": {
+            "accuracy": 0.7872,
+            "balanced_f1": 0.3884
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "train_sentences": 9111,
+        "results": {
+          "validation": {
+            "accuracy": 0.6523,
+            "balanced_f1": 0.448
+          },
+          "test (MEDIQA-Chat)": {
+            "accuracy": 0.6673,
+            "balanced_f1": 0.4423
+          },
+          "test (MEDIQA-Sum)": {
+            "accuracy": 0.6548,
+            "balanced_f1": 0.4299
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T19:20:21",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9049,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3088
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.843,
+              "balanced_f1": 0.329
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8456,
+              "balanced_f1": 0.3539
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.755,
+              "balanced_f1": 0.3851
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7797,
+              "balanced_f1": 0.4107
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7872,
+              "balanced_f1": 0.3884
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6523,
+              "balanced_f1": 0.448
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6673,
+              "balanced_f1": 0.4423
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6548,
+              "balanced_f1": 0.4299
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T19:21:16",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "rf",
+        "train_sentences": 9049,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3088
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.843,
+              "balanced_f1": 0.329
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8456,
+              "balanced_f1": 0.3539
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "rf",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T19:22:11",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9050,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8069,
+              "balanced_f1": 0.3121
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.845,
+              "balanced_f1": 0.3389
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8468,
+              "balanced_f1": 0.3524
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.7522,
+              "balanced_f1": 0.3881
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7763,
+              "balanced_f1": 0.413
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7866,
+              "balanced_f1": 0.3892
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6523,
+              "balanced_f1": 0.448
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6673,
+              "balanced_f1": 0.4423
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6548,
+              "balanced_f1": 0.4299
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T19:22:34",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9049,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3088
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.843,
+              "balanced_f1": 0.329
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8456,
+              "balanced_f1": 0.3539
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.755,
+              "balanced_f1": 0.3851
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7797,
+              "balanced_f1": 0.4107
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7872,
+              "balanced_f1": 0.3884
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6523,
+              "balanced_f1": 0.448
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6673,
+              "balanced_f1": 0.4423
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6548,
+              "balanced_f1": 0.4299
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T19:33:37",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9049,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3088
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.843,
+              "balanced_f1": 0.329
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8456,
+              "balanced_f1": 0.3539
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.755,
+              "balanced_f1": 0.3851
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7797,
+              "balanced_f1": 0.4107
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7872,
+              "balanced_f1": 0.3884
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6523,
+              "balanced_f1": 0.448
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6673,
+              "balanced_f1": 0.4423
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6548,
+              "balanced_f1": 0.4299
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T19:34:49",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9049,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3088
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.843,
+              "balanced_f1": 0.329
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8456,
+              "balanced_f1": 0.3539
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.755,
+              "balanced_f1": 0.3851
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7797,
+              "balanced_f1": 0.4107
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7872,
+              "balanced_f1": 0.3884
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6523,
+              "balanced_f1": 0.448
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6673,
+              "balanced_f1": 0.4423
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6548,
+              "balanced_f1": 0.4299
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T19:37:49",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9049,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3088
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.843,
+              "balanced_f1": 0.329
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8456,
+              "balanced_f1": 0.3539
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.755,
+              "balanced_f1": 0.3851
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7797,
+              "balanced_f1": 0.4107
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7872,
+              "balanced_f1": 0.3884
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6523,
+              "balanced_f1": 0.448
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6673,
+              "balanced_f1": 0.4423
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6548,
+              "balanced_f1": 0.4299
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T19:43:50",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9049,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3088
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.843,
+              "balanced_f1": 0.329
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8456,
+              "balanced_f1": 0.3539
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.755,
+              "balanced_f1": 0.3851
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7797,
+              "balanced_f1": 0.4107
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7872,
+              "balanced_f1": 0.3884
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6523,
+              "balanced_f1": 0.448
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6673,
+              "balanced_f1": 0.4423
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6548,
+              "balanced_f1": 0.4299
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T20:44:03",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "rf",
+        "train_sentences": 9050,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3067
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8436,
+              "balanced_f1": 0.3401
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8419,
+              "balanced_f1": 0.3465
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "rf",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T20:44:54",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9049,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3088
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.843,
+              "balanced_f1": 0.329
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8456,
+              "balanced_f1": 0.3539
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.755,
+              "balanced_f1": 0.3851
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7797,
+              "balanced_f1": 0.4107
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7872,
+              "balanced_f1": 0.3884
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6523,
+              "balanced_f1": 0.448
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6673,
+              "balanced_f1": 0.4423
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6548,
+              "balanced_f1": 0.4299
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T20:53:58",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9049,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3088
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.843,
+              "balanced_f1": 0.329
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8456,
+              "balanced_f1": 0.3539
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.755,
+              "balanced_f1": 0.3851
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7797,
+              "balanced_f1": 0.4107
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7872,
+              "balanced_f1": 0.3884
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6523,
+              "balanced_f1": 0.448
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6673,
+              "balanced_f1": 0.4423
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6548,
+              "balanced_f1": 0.4299
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T21:00:37",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9049,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.8055,
+              "balanced_f1": 0.3088
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.843,
+              "balanced_f1": 0.329
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8456,
+              "balanced_f1": 0.3539
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.755,
+              "balanced_f1": 0.3887
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7777,
+              "balanced_f1": 0.4277
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7842,
+              "balanced_f1": 0.3966
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9111,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6825,
+              "balanced_f1": 0.416
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7141,
+              "balanced_f1": 0.398
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6838,
+              "balanced_f1": 0.4162
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6264,
+              "balanced_f1": 0.4327
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6511,
+              "balanced_f1": 0.4433
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6336,
+              "balanced_f1": 0.4256
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T21:02:05",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9560,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.7953,
+              "balanced_f1": 0.295
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8323,
+              "balanced_f1": 0.3482
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8338,
+              "balanced_f1": 0.3429
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.7275,
+              "balanced_f1": 0.3818
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7179,
+              "balanced_f1": 0.3745
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7362,
+              "balanced_f1": 0.3666
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9627,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6869,
+              "balanced_f1": 0.4119
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7089,
+              "balanced_f1": 0.4056
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6712,
+              "balanced_f1": 0.4178
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6359,
+              "balanced_f1": 0.4262
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6633,
+              "balanced_f1": 0.4344
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6452,
+              "balanced_f1": 0.4368
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T21:04:28",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9560,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.7953,
+              "balanced_f1": 0.295
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8323,
+              "balanced_f1": 0.3482
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8338,
+              "balanced_f1": 0.3429
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.751,
+              "balanced_f1": 0.3877
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.763,
+              "balanced_f1": 0.3927
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7737,
+              "balanced_f1": 0.376
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9627,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6869,
+              "balanced_f1": 0.4119
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7089,
+              "balanced_f1": 0.4056
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6712,
+              "balanced_f1": 0.4178
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6372,
+              "balanced_f1": 0.4287
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6595,
+              "balanced_f1": 0.4305
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6497,
+              "balanced_f1": 0.4403
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T21:05:50",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9560,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.7953,
+              "balanced_f1": 0.295
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8323,
+              "balanced_f1": 0.3482
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8338,
+              "balanced_f1": 0.3429
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.751,
+              "balanced_f1": 0.3877
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.763,
+              "balanced_f1": 0.3927
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7737,
+              "balanced_f1": 0.376
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9627,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6869,
+              "balanced_f1": 0.4119
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7089,
+              "balanced_f1": 0.4056
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6712,
+              "balanced_f1": 0.4178
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6372,
+              "balanced_f1": 0.4287
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6595,
+              "balanced_f1": 0.4305
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6497,
+              "balanced_f1": 0.4403
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T21:10:22",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9560,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.7953,
+              "balanced_f1": 0.295
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8323,
+              "balanced_f1": 0.3482
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8338,
+              "balanced_f1": 0.3429
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.751,
+              "balanced_f1": 0.3877
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.763,
+              "balanced_f1": 0.3927
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7737,
+              "balanced_f1": 0.376
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9627,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6869,
+              "balanced_f1": 0.4119
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7089,
+              "balanced_f1": 0.4056
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6712,
+              "balanced_f1": 0.4178
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6372,
+              "balanced_f1": 0.4287
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6595,
+              "balanced_f1": 0.4305
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6497,
+              "balanced_f1": 0.4403
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T21:30:34",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9560,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.7953,
+              "balanced_f1": 0.295
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8323,
+              "balanced_f1": 0.3482
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8338,
+              "balanced_f1": 0.3429
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.751,
+              "balanced_f1": 0.3877
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.763,
+              "balanced_f1": 0.3927
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7737,
+              "balanced_f1": 0.376
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9627,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6869,
+              "balanced_f1": 0.4119
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7089,
+              "balanced_f1": 0.4056
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6712,
+              "balanced_f1": 0.4178
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6372,
+              "balanced_f1": 0.4287
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6595,
+              "balanced_f1": 0.4305
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6497,
+              "balanced_f1": 0.4403
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-21T21:43:47",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9560,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.7953,
+              "balanced_f1": 0.295
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8323,
+              "balanced_f1": 0.3482
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8338,
+              "balanced_f1": 0.3429
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.751,
+              "balanced_f1": 0.3877
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.763,
+              "balanced_f1": 0.3927
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7737,
+              "balanced_f1": 0.376
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9627,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6869,
+              "balanced_f1": 0.4119
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7089,
+              "balanced_f1": 0.4056
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6712,
+              "balanced_f1": 0.4178
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6372,
+              "balanced_f1": 0.4287
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6595,
+              "balanced_f1": 0.4305
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6497,
+              "balanced_f1": 0.4403
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-22T10:37:38",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "sgd",
+        "train_sentences": 9560,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.7953,
+              "balanced_f1": 0.295
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8323,
+              "balanced_f1": 0.3482
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8338,
+              "balanced_f1": 0.3429
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.751,
+              "balanced_f1": 0.3877
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.763,
+              "balanced_f1": 0.3927
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7737,
+              "balanced_f1": 0.376
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "sgd",
+        "train_sentences": 9627,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6869,
+              "balanced_f1": 0.4119
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7089,
+              "balanced_f1": 0.4056
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6712,
+              "balanced_f1": 0.4178
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6372,
+              "balanced_f1": 0.4287
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6595,
+              "balanced_f1": 0.4305
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6497,
+              "balanced_f1": 0.4403
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-22T14:43:56",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "rf",
+        "train_sentences": 9560,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.7953,
+              "balanced_f1": 0.295
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8323,
+              "balanced_f1": 0.3482
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8338,
+              "balanced_f1": 0.3429
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.751,
+              "balanced_f1": 0.3877
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.763,
+              "balanced_f1": 0.3927
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7737,
+              "balanced_f1": 0.376
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "rf",
+        "train_sentences": 9627,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6869,
+              "balanced_f1": 0.4119
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7089,
+              "balanced_f1": 0.4056
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6712,
+              "balanced_f1": 0.4178
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6372,
+              "balanced_f1": 0.4287
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6595,
+              "balanced_f1": 0.4305
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6497,
+              "balanced_f1": 0.4403
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-22T15:20:28",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "rf",
+        "train_sentences": 9560,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.7953,
+              "balanced_f1": 0.295
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8323,
+              "balanced_f1": 0.3482
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8338,
+              "balanced_f1": 0.3429
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.751,
+              "balanced_f1": 0.3877
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.763,
+              "balanced_f1": 0.3927
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7737,
+              "balanced_f1": 0.376
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "rf",
+        "train_sentences": 9627,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6869,
+              "balanced_f1": 0.4119
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7089,
+              "balanced_f1": 0.4056
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6712,
+              "balanced_f1": 0.4178
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6372,
+              "balanced_f1": 0.4287
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6595,
+              "balanced_f1": 0.4305
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6497,
+              "balanced_f1": 0.4403
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "trained_at": "2026-11-23T07:39:34",
+    "models": [
+      {
+        "scheme": "SOAP",
+        "model": "rf",
+        "train_sentences": 9560,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.7953,
+              "balanced_f1": 0.295
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.8323,
+              "balanced_f1": 0.3482
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.8338,
+              "balanced_f1": 0.3429
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.751,
+              "balanced_f1": 0.3877
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.763,
+              "balanced_f1": 0.3927
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.7737,
+              "balanced_f1": 0.376
+            }
+          }
+        }
+      },
+      {
+        "scheme": "BIRP",
+        "model": "rf",
+        "train_sentences": 9627,
+        "results": {
+          "rf": {
+            "validation": {
+              "accuracy": 0.6869,
+              "balanced_f1": 0.4119
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.7089,
+              "balanced_f1": 0.4056
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6712,
+              "balanced_f1": 0.4178
+            }
+          },
+          "sgd": {
+            "validation": {
+              "accuracy": 0.6372,
+              "balanced_f1": 0.4287
+            },
+            "test (MEDIQA-Chat)": {
+              "accuracy": 0.6595,
+              "balanced_f1": 0.4305
+            },
+            "test (MEDIQA-Sum)": {
+              "accuracy": 0.6497,
+              "balanced_f1": 0.4403
+            }
+          }
+        }
+      }
+    ]
+  }
+]

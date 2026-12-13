@@ -1,0 +1,321 @@
+Training note-section classifiers on MTS-Dialog  (2026-11-23 07:38)
+Full log: ml\models\training_log.txt
+
+======================================================================
+SOAP MODEL
+======================================================================
+
+  [Step 1/8] Loading data
+    train              9,560 sentences
+    validation           723 sentences
+    test MEDIQA-Chat   1,574 sentences
+    test MEDIQA-Sum    1,763 sentences
+    clinician corrections included: 0
+
+  [Step 2/8] Section balance in the training data
+    Subjective     8,732   91.3%  #####################################
+    Plan             404    4.2%  ##
+    Assessment       285    3.0%  #
+    Objective        139    1.5%  #
+Learning from 9,560 sentences: Subjective 8,732, Plan 404, Assessment 285, Objective 139
+
+  [Step 3/8] Training Random Forest
+    Features: TF-IDF vocabulary 10,000 word n-grams
+    Matrix: 9,560 sentences x 10,000 features, 0.160% non-zero, built in 0.3s
+    Growing the forest (each tree sees a bootstrap sample, classes balanced per sample):
+      trees | val accuracy | balanced F1 | out-of-bag | time
+         10 |        78.0% |       0.298 |      77.4% | 0.3s
+         25 |        78.6% |       0.311 |      84.4% | 0.4s
+         50 |        79.4% |       0.283 |      86.5% | 0.6s
+        100 |        79.9% |       0.299 |      87.0% | 1.1s
+        150 |        79.5% |       0.295 |      87.5% | 1.6s
+        200 |        79.4% |       0.289 |      87.7% | 1.9s
+        250 |        79.7% |       0.295 |      87.9% | 2.2s
+        300 |        79.5% |       0.295 |      87.9% | 1.8s
+
+Random Forest, trained in 10.1s. On sentences it has never seen:
+  validation           80% correct, balanced score 0.29
+  test (MEDIQA-Chat)   83% correct, balanced score 0.35
+  test (MEDIQA-Sum)    83% correct, balanced score 0.34
+
+  [Step 4/8] Inside the Random Forest
+    Classification report (validation):
+                    precision    recall  f1-score   support
+        Subjective      0.868     0.917     0.892       611
+         Objective      0.000     0.000     0.000         8
+        Assessment      0.000     0.000     0.000        44
+              Plan      0.341     0.250     0.288        60
+          accuracy                          0.795       723
+         macro avg      0.302     0.292     0.295       723
+      weighted avg      0.762     0.795     0.778       723
+    Confusion matrix (rows = true section, columns = predicted):
+                      Subjective   Objective  Assessment        Plan
+      Subjective             560          13          14          24
+      Objective                8           0           0           0
+      Assessment              37           2           0           5
+      Plan                    40           2           3          15
+    Most important words for the forest: you, take, any, taking, have, can, is, no, the, and, your, pain, good, of, will
+    Example predictions (validation sentences):
+      [right] true Subjective   -> Subjective   60%  "When did your pain begin?"
+      [right] true Subjective   -> Subjective   84%  "I've had low back pain for about eight years now."
+      [WRONG] true Plan         -> Subjective   67%  "How've you been treating your acne?"
+      [WRONG] true Plan         -> Subjective   75%  "The dermatologist started me on Accutane."
+      [WRONG] true Assessment   -> Subjective   54%  "I see that the patient was in yesterday."
+      [WRONG] true Assessment   -> Objective    30%  "Yes, she's a frequent flyer."
+      [WRONG] true Objective    -> Subjective   59%  "I looked at your labs. Everything looks normal for the most part. You "
+      [WRONG] true Objective    -> Subjective   63%  "How about my E K G? I had a negative pregnancy test."
+
+  [Step 5/8] Training Linear SGD (online learning)
+    Features: TF-IDF vocabulary 13,720 words + 20,848 chars
+    Matrix: 9,560 sentences x 34,568 features, 0.352% non-zero, built in 1.7s
+    Learning epoch by epoch (one pass over all sentences each, balanced class weights).
+    Early stopping: keep the epoch with the best validation score, stop after 10 without gain.
+      epoch | train loss | val accuracy | balanced F1 | time
+          1 |     0.7212 |        45.0% |       0.276 | 0.10s  <- best so far
+          2 |     0.2787 |        65.1% |       0.350 | 0.16s  <- best so far
+          3 |     0.2381 |        71.0% |       0.375 | 0.12s  <- best so far
+          4 |     0.2456 |        72.8% |       0.382 | 0.10s  <- best so far
+          5 |     0.2531 |        73.6% |       0.379 | 0.10s
+          6 |     0.2595 |        73.9% |       0.381 | 0.20s
+          7 |     0.2646 |        73.7% |       0.374 | 0.10s
+          8 |     0.2686 |        73.9% |       0.371 | 0.09s
+          9 |     0.2718 |        74.1% |       0.372 | 0.09s
+         10 |     0.2744 |        74.3% |       0.371 | 0.10s
+         11 |     0.2766 |        74.3% |       0.371 | 0.10s
+         12 |     0.2785 |        74.4% |       0.383 | 0.16s  <- best so far
+         13 |     0.2800 |        74.6% |       0.384 | 0.15s  <- best so far
+         14 |     0.2814 |        74.7% |       0.385 | 0.11s  <- best so far
+         15 |     0.2826 |        74.7% |       0.385 | 0.13s
+         16 |     0.2836 |        74.8% |       0.386 | 0.15s  <- best so far
+         17 |     0.2846 |        74.8% |       0.386 | 0.12s  <- best so far
+         18 |     0.2854 |        74.8% |       0.386 | 0.10s
+         19 |     0.2861 |        74.8% |       0.386 | 0.10s
+         20 |     0.2868 |        74.8% |       0.386 | 0.13s
+         21 |     0.2874 |        74.8% |       0.386 | 0.13s
+         22 |     0.2879 |        75.0% |       0.387 | 0.09s  <- best so far
+         23 |     0.2884 |        75.0% |       0.387 | 0.11s
+         24 |     0.2888 |        75.0% |       0.387 | 0.16s
+         25 |     0.2893 |        75.0% |       0.387 | 0.09s
+         26 |     0.2896 |        75.1% |       0.388 | 0.12s  <- best so far
+         27 |     0.2900 |        75.1% |       0.388 | 0.14s
+         28 |     0.2903 |        75.1% |       0.388 | 0.13s
+         29 |     0.2906 |        75.1% |       0.388 | 0.17s
+         30 |     0.2909 |        75.1% |       0.388 | 0.16s
+         31 |     0.2912 |        75.1% |       0.388 | 0.10s
+         32 |     0.2915 |        75.1% |       0.388 | 0.11s
+         33 |     0.2917 |        75.1% |       0.388 | 0.10s
+         34 |     0.2919 |        75.1% |       0.388 | 0.14s
+         35 |     0.2921 |        75.1% |       0.388 | 0.09s
+         36 |     0.2923 |        75.1% |       0.388 | 0.15s
+      Keeping epoch 26 (balanced F1 0.388).
+
+Linear SGD (online learning), trained in 6.1s. On sentences it has never seen:
+  validation           75% correct, balanced score 0.39
+  test (MEDIQA-Chat)   76% correct, balanced score 0.39
+  test (MEDIQA-Sum)    77% correct, balanced score 0.38
+
+  [Step 6/8] Inside the Linear SGD (online learning)
+    Classification report (validation):
+                    precision    recall  f1-score   support
+        Subjective      0.905     0.827     0.864       611
+         Objective      0.100     0.375     0.158         8
+        Assessment      0.118     0.136     0.126        44
+              Plan      0.345     0.483     0.403        60
+          accuracy                          0.751       723
+         macro avg      0.367     0.455     0.388       723
+      weighted avg      0.802     0.751     0.773       723
+    Confusion matrix (rows = true section, columns = predicted):
+                      Subjective   Objective  Assessment        Plan
+      Subjective             505          23          36          47
+      Objective                4           3           1           0
+      Assessment              29           1           6           8
+      Plan                    20           3           8          29
+    Words that most push a sentence into each section:
+      Assessment    will, okay good, hm okay, really no, acidity, okay well, hi doctor, we
+      Objective     can you, any pain, see like, perfect, understand, neck, good doctor, good thank
+      Plan          okay will, yes think, okay see, that great, insulin, the one, yeah, bye
+      Subjective    sir, had, the pain, this, or, do you, nope, you feel
+    Example predictions (validation sentences):
+      [right] true Subjective   -> Subjective   76%  "When did your pain begin?"
+      [right] true Subjective   -> Subjective   89%  "I've had low back pain for about eight years now."
+      [WRONG] true Plan         -> Subjective   58%  "How've you been treating your acne?"
+      [WRONG] true Plan         -> Subjective   67%  "The dermatologist started me on Accutane."
+      [WRONG] true Assessment   -> Plan         55%  "I see that the patient was in yesterday."
+      [right] true Assessment   -> Assessment   57%  "Yes, she's a frequent flyer."
+      [right] true Objective    -> Objective    48%  "I looked at your labs. Everything looks normal for the most part. You "
+      [WRONG] true Objective    -> Subjective   81%  "How about my E K G? I had a negative pregnancy test."
+
+  [Step 7/8] Choosing the live model
+    model                           val F1  chat F1  sum F1
+    Random Forest                    0.295   0.348   0.343
+    Linear SGD (online learning)     0.388   0.393   0.376
+
+-> Using the Random Forest: it is the live model (--live rf); Linear SGD (online learning) scored higher balanced F1.
+Per section (validation):
+  Subjective    0.89  reliable  (611 examples)
+  Objective     0.00  weak - needs more labelled examples  (8 examples)
+  Assessment    0.00  weak - needs more labelled examples  (44 examples)
+  Plan          0.29  weak - needs more labelled examples  (60 examples)
+
+  [Step 8/8] Saving
+Saved ml\models\soap_random_forest.joblib (11.5 MB)  <- live
+Saved ml\models\soap_sgd.joblib (1.2 MB)
+
+======================================================================
+BIRP MODEL
+======================================================================
+
+  [Step 1/8] Loading data
+    train              9,627 sentences
+    validation           725 sentences
+    test MEDIQA-Chat   1,580 sentences
+    test MEDIQA-Sum    1,773 sentences
+    clinician corrections included: 0
+
+  [Step 2/8] Section balance in the training data
+    Behavior       7,651   79.5%  ################################
+    Response       1,263   13.1%  #####
+    Intervention     368    3.8%  ##
+    Plan             345    3.6%  #
+Learning from 9,627 sentences: Behavior 7,651, Response 1,263, Intervention 368, Plan 345
+
+  [Step 3/8] Training Random Forest
+    Features: TF-IDF vocabulary 10,000 word n-grams
+    Matrix: 9,627 sentences x 10,000 features, 0.160% non-zero, built in 0.4s
+    Growing the forest (each tree sees a bootstrap sample, classes balanced per sample):
+      trees | val accuracy | balanced F1 | out-of-bag | time
+         10 |        65.5% |       0.401 |      63.1% | 0.3s
+         25 |        65.9% |       0.393 |      69.9% | 0.4s
+         50 |        67.4% |       0.419 |      72.7% | 0.8s
+        100 |        69.4% |       0.431 |      74.3% | 1.1s
+        150 |        69.5% |       0.427 |      74.4% | 1.3s
+        200 |        69.4% |       0.420 |      74.7% | 1.6s
+        250 |        68.7% |       0.411 |      74.8% | 2.1s
+        300 |        68.7% |       0.412 |      75.0% | 2.1s
+
+Random Forest, trained in 10.0s. On sentences it has never seen:
+  validation           69% correct, balanced score 0.41
+  test (MEDIQA-Chat)   71% correct, balanced score 0.41
+  test (MEDIQA-Sum)    67% correct, balanced score 0.42
+
+  [Step 4/8] Inside the Random Forest
+    Classification report (validation):
+                    precision    recall  f1-score   support
+          Behavior      0.805     0.834     0.819       529
+      Intervention      0.195     0.119     0.148        67
+          Response      0.437     0.413     0.425        92
+              Plan      0.224     0.297     0.256        37
+          accuracy                          0.687       725
+         macro avg      0.415     0.416     0.412       725
+      weighted avg      0.672     0.687     0.678       725
+    Confusion matrix (rows = true section, columns = predicted):
+                        Behavior  Interventi    Response        Plan
+      Behavior               441          28          38          22
+      Intervention            41           8           9           9
+      Response                44           3          38           7
+      Plan                    22           2           2          11
+    Most important words for the forest: had, take, have, you, taking, the, yes, can, and, that, medications, any, yeah, is, of
+    Example predictions (validation sentences):
+      [right] true Behavior     -> Behavior     58%  "When did your pain begin?"
+      [right] true Behavior     -> Behavior     54%  "I've had low back pain for about eight years now."
+      [right] true Response     -> Response     64%  "Has anything changed in your medical history since you last visit on A"
+      [right] true Response     -> Response     48%  "What do you mean by that?"
+      [WRONG] true Plan         -> Behavior     48%  "How've you been treating your acne?"
+      [WRONG] true Plan         -> Behavior     64%  "The dermatologist started me on Accutane."
+      [WRONG] true Intervention -> Behavior     48%  "I looked over your report from urgent care."
+      [WRONG] true Intervention -> Behavior     38%  "They didn't do much other than tell me to follow up with you."
+
+  [Step 5/8] Training Linear SGD (online learning)
+    Features: TF-IDF vocabulary 13,724 words + 20,850 chars
+    Matrix: 9,627 sentences x 34,574 features, 0.351% non-zero, built in 1.8s
+    Learning epoch by epoch (one pass over all sentences each, balanced class weights).
+    Early stopping: keep the epoch with the best validation score, stop after 10 without gain.
+      epoch | train loss | val accuracy | balanced F1 | time
+          1 |     0.6036 |        51.6% |       0.369 | 0.18s  <- best so far
+          2 |     0.4200 |        60.0% |       0.401 | 0.11s  <- best so far
+          3 |     0.4144 |        62.1% |       0.410 | 0.10s  <- best so far
+          4 |     0.4205 |        63.0% |       0.419 | 0.10s  <- best so far
+          5 |     0.4259 |        63.4% |       0.420 | 0.10s  <- best so far
+          6 |     0.4301 |        63.7% |       0.424 | 0.16s  <- best so far
+          7 |     0.4335 |        63.6% |       0.426 | 0.14s  <- best so far
+          8 |     0.4362 |        63.2% |       0.416 | 0.10s
+          9 |     0.4385 |        63.2% |       0.417 | 0.10s
+         10 |     0.4404 |        63.3% |       0.417 | 0.11s
+         11 |     0.4420 |        63.4% |       0.418 | 0.17s
+         12 |     0.4434 |        63.4% |       0.419 | 0.14s
+         13 |     0.4446 |        63.7% |       0.424 | 0.10s
+         14 |     0.4456 |        63.9% |       0.428 | 0.08s  <- best so far
+         15 |     0.4466 |        63.9% |       0.428 | 0.13s
+         16 |     0.4474 |        63.7% |       0.426 | 0.12s
+         17 |     0.4482 |        63.6% |       0.425 | 0.08s
+         18 |     0.4488 |        63.6% |       0.425 | 0.21s
+         19 |     0.4494 |        63.6% |       0.425 | 0.12s
+         20 |     0.4500 |        63.6% |       0.425 | 0.07s
+         21 |     0.4505 |        63.6% |       0.425 | 0.20s
+         22 |     0.4510 |        63.6% |       0.425 | 0.08s
+         23 |     0.4514 |        63.7% |       0.429 | 0.17s  <- best so far
+         24 |     0.4518 |        63.6% |       0.428 | 0.12s
+         25 |     0.4521 |        63.6% |       0.428 | 0.10s
+         26 |     0.4525 |        63.6% |       0.427 | 0.10s
+         27 |     0.4528 |        63.6% |       0.427 | 0.19s
+         28 |     0.4531 |        63.6% |       0.427 | 0.09s
+         29 |     0.4534 |        63.6% |       0.427 | 0.14s
+         30 |     0.4536 |        63.6% |       0.427 | 0.11s
+         31 |     0.4539 |        63.6% |       0.427 | 0.11s
+         32 |     0.4541 |        63.7% |       0.428 | 0.11s
+         33 |     0.4543 |        63.7% |       0.428 | 0.09s
+      Keeping epoch 23 (balanced F1 0.429).
+
+Linear SGD (online learning), trained in 5.9s. On sentences it has never seen:
+  validation           64% correct, balanced score 0.43
+  test (MEDIQA-Chat)   66% correct, balanced score 0.43
+  test (MEDIQA-Sum)    65% correct, balanced score 0.44
+
+  [Step 6/8] Inside the Linear SGD (online learning)
+    Classification report (validation):
+                    precision    recall  f1-score   support
+          Behavior      0.841     0.730     0.781       529
+      Intervention      0.160     0.179     0.169        67
+          Response      0.373     0.511     0.431        92
+              Plan      0.262     0.459     0.333        37
+          accuracy                          0.637       725
+         macro avg      0.409     0.470     0.429       725
+      weighted avg      0.689     0.637     0.657       725
+    Confusion matrix (rows = true section, columns = predicted):
+                        Behavior  Interventi    Response        Plan
+      Behavior               386          54          61          28
+      Intervention            25          12          15          15
+      Response                34           6          47           5
+      Plan                    14           3           3          17
+    Words that most push a sentence into each section:
+      Behavior      this, family, the pain, your family, the, or, the surgery, sir
+      Intervention  can you, good thank, will do, what was, not really, yes actually, okay well, okay sounds
+      Plan          that great, don remember, okay will, sure can, diet, the one, bye, for my
+      Response      had, allergic to, surgeries, have, you have, okay great, medical, okay good
+    Example predictions (validation sentences):
+      [right] true Behavior     -> Behavior     66%  "When did your pain begin?"
+      [right] true Behavior     -> Behavior     50%  "I've had low back pain for about eight years now."
+      [right] true Response     -> Response     76%  "Has anything changed in your medical history since you last visit on A"
+      [right] true Response     -> Response     68%  "What do you mean by that?"
+      [WRONG] true Plan         -> Behavior     43%  "How've you been treating your acne?"
+      [WRONG] true Plan         -> Response     49%  "The dermatologist started me on Accutane."
+      [WRONG] true Intervention -> Response     36%  "I looked over your report from urgent care."
+      [WRONG] true Intervention -> Plan         44%  "They didn't do much other than tell me to follow up with you."
+
+  [Step 7/8] Choosing the live model
+    model                           val F1  chat F1  sum F1
+    Random Forest                    0.412   0.406   0.418
+    Linear SGD (online learning)     0.429   0.430   0.440
+
+-> Using the Random Forest: it is the live model (--live rf); Linear SGD (online learning) scored higher balanced F1.
+Per section (validation):
+  Behavior      0.82  reliable  (529 examples)
+  Intervention  0.15  weak - needs more labelled examples  (67 examples)
+  Response      0.42  weak - needs more labelled examples  (92 examples)
+  Plan          0.26  weak - needs more labelled examples  (37 examples)
+
+  [Step 8/8] Saving
+Saved ml\models\birp_random_forest.joblib (15.1 MB)  <- live
+Saved ml\models\birp_sgd.joblib (1.2 MB)
+
+Done. The running backend picks up the new models automatically.

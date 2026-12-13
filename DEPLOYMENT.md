@@ -1,10 +1,10 @@
-# Deployment Guide: Therapy Notes Summarizer
+﻿# Deployment Guide: Therapy Notes Summarizer
 
 This project is configured as a **unified, single-service production application**. When deployed, FastAPI serves both the REST API and the compiled React user interface on a single port.
 
 ---
 
-## 🌟 Why It Works Anywhere (Production Architecture)
+## ðŸŒŸ Why It Works Anywhere (Production Architecture)
 
 1. **Unified Host & Port Binding**:
    - The backend binds to `0.0.0.0` and dynamically reads the standard `PORT` environment variable used by cloud platforms (Render, Railway, Heroku, Cloud Run, AWS).
@@ -17,7 +17,7 @@ This project is configured as a **unified, single-service production application
 
 ---
 
-## 🚀 Deployment Options
+## ðŸš€ Deployment Options
 
 ### Option 1: Render.com (Recommended - Easiest & Free/Affordable)
 
@@ -56,7 +56,7 @@ docker compose up -d --build
 Access the application in your browser at:
 `http://your-server-ip:8000`
 
-The SQLite database will be automatically persisted in `./data/therapy_notes.db`.
+Application data lives in MongoDB Atlas (`MONGODB_URI`). The `./data` volume keeps the RAG index and clinician corrections across restarts.
 
 ---
 
@@ -93,14 +93,13 @@ pm2 start "python backend/main.py" --name therapy-app
 
 ---
 
-## 🔑 Environment Variables (Optional)
+## ðŸ”‘ Environment Variables (Optional)
 
 | Variable | Default | Description |
 |---|---|---|
 | `PORT` | `8000` | Port for the web server (automatically set by cloud providers) |
 | `HOST` | `0.0.0.0` | Bind address (`0.0.0.0` allows outside internet access) |
 | `RELOAD` | `false` | Enable/disable auto-reloading (`false` for production) |
-| `DATABASE_PATH` | `data/therapy_notes.db` | Custom path for SQLite database file |
 | `APP_USERNAME` | `admin` | Default clinician login username |
 | `APP_PASSWORD` | `admin123` | Default clinician login password |
 | `AZURE_OPENAI_KEY` | *(None)* | Optional Azure OpenAI key for live AI completions |
@@ -108,7 +107,7 @@ pm2 start "python backend/main.py" --name therapy-app
 
 ---
 
-## 🛠 Local Development (Dual-Server Mode)
+## ðŸ›  Local Development (Dual-Server Mode)
 
 For local development with hot reload:
 1. **Backend**: `python backend/main.py` (Runs on `http://127.0.0.1:8000`)

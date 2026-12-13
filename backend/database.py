@@ -38,6 +38,8 @@ from backend.mongo_db import (
     # Patient goals
     get_patient_goals,
     toggle_patient_goal,
+    add_patient_goal,
+    delete_patient_goal,
 
     # Patient medications & prescriptions
     get_patient_medications,
@@ -53,8 +55,16 @@ from backend.mongo_db import (
     get_patient_chat_threads,
     mark_messages_read,
 
-    # Patient summary
+    # Patient summary & demographic profile
     get_all_patients_summary,
+    update_patient_profile,
+    set_user_photo,
+    get_doctor_profile,
+    update_doctor_profile,
+    add_patient_document,
+    list_patient_documents,
+    get_patient_document,
+    delete_patient_document,
 
     # Appointments
     db_list_appointments,
@@ -70,6 +80,13 @@ from backend.mongo_db import (
     get_transaction_by_id,
     update_transaction_status,
     delete_transaction,
+
+    # Patient summarized clinical notes
+    save_patient_note,
+    get_patient_notes,
+    get_patient_note_by_id,
+    update_patient_note,
+    delete_patient_note,
 )
 
 

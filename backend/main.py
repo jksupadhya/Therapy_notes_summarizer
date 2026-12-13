@@ -16,6 +16,13 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from dotenv import load_dotenv
+_env_file = os.path.join(PROJECT_ROOT, ".env")
+if os.path.isfile(_env_file):
+    load_dotenv(_env_file)
+else:
+    load_dotenv()
+
 
 def ensure_port_free(port: int):
     """If a previous background or zombie process is holding the port on Windows,
@@ -24,7 +31,7 @@ def ensure_port_free(port: int):
     try:
         if os.name == "nt":
             current_pid = os.getpid()
-            cmd = f'powershell -NoProfile -Command "$conn = Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue; if ($conn) {{ $p = $conn.OwningProcess | Select-Object -Unique; foreach ($pid in $p) {{ if ($pid -ne {current_pid}) {{ Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue }} }} }}"'
+            cmd = f'powershell -NoProfile -Command "$conn = Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue; if ($conn) {{ $p = $conn.OwningProcess | Select-Object -Unique; foreach ($procId in $p) {{ if ($procId -ne {current_pid}) {{ Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }} }} }}"'
             subprocess.run(cmd, shell=True, capture_output=True)
             time.sleep(0.5)
     except Exception:

@@ -1,3 +1,4 @@
+import Avatar from "./Avatar";
 import { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
@@ -15,6 +16,7 @@ const THERAPIST_NAV = [
   { to: "/appointments", label: "Appointments", icon: "📅", end: false },
   { to: "/medications", label: "Prescriptions & Meds", icon: "💊", end: false },
   { to: "/billing", label: "Billing & Receipts", icon: "🧾", end: false },
+  { to: "/profile", label: "My Profile", icon: "👤", end: false },
 ];
 
 const PATIENT_NAV = [
@@ -25,12 +27,13 @@ const PATIENT_NAV = [
   { to: "/patient/goals", label: "Care Plan & Goals", icon: "🎯", end: false },
   { to: "/patient/medications", label: "My Prescriptions", icon: "💊", end: false },
   { to: "/patient/billing", label: "Billing & Receipts", icon: "🧾", end: false },
+  { to: "/patient/profile", label: "My Profile", icon: "👤", end: false },
 ];
 
 const ACCEPT = ".mp3,.wav,.m4a,.txt";
 
 export default function Sidebar() {
-  const { username, name, role, logout } = useAuth();
+  const { username, name, role, photo, logout } = useAuth();
   const { file, setFile, setTranscript, setTranscriptId, setSummary, setCombinedNote } = useSession();
   const navigate = useNavigate();
   const [transcribing, setTranscribing] = useState(false);
@@ -91,7 +94,10 @@ export default function Sidebar() {
             {isPatient ? "🌱 Patient" : "🩺 Clinician"}
           </span>
         </div>
-        <div className="name">{name || username || "user"}</div>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+          <Avatar name={name || username} photo={photo} size={36} />
+          <div className="name">{name || username || "user"}</div>
+        </div>
       </div>
 
       <div className="sidebar-section-title">Navigation</div>

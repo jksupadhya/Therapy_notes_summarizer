@@ -1,0 +1,5 @@
+# Test and lint tools (not needed to run the app)
+-r requirements.txt
+pytest>=7,<9
+httpx>=0.24        # used by FastAPI's TestClient
+ruff>=0.4

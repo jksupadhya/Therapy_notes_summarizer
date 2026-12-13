@@ -21,6 +21,8 @@ import PatientGoals from "./pages/patient/PatientGoals";
 import PatientMedications from "./pages/patient/PatientMedications";
 import PatientChat from "./pages/patient/PatientChat";
 import PatientBilling from "./pages/patient/PatientBilling";
+import PatientProfile from "./pages/patient/PatientProfile";
+import DoctorProfilePage from "./pages/DoctorProfile";
 
 export default function App() {
   const { token, role } = useAuth();
@@ -50,6 +52,7 @@ export default function App() {
             <Route path="/patient/goals" element={<PatientGoals />} />
             <Route path="/patient/medications" element={<PatientMedications />} />
             <Route path="/patient/billing" element={<PatientBilling />} />
+            <Route path="/patient/profile" element={<PatientProfile />} />
             <Route path="*" element={<Navigate to="/patient" replace />} />
           </>
         ) : (
@@ -64,6 +67,7 @@ export default function App() {
             <Route path="/appointments" element={<Appointments />} />
             <Route path="/medications" element={<MedicationTracker />} />
             <Route path="/billing" element={<BillingTransactions />} />
+            <Route path="/profile" element={<DoctorProfilePage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </>
         )}

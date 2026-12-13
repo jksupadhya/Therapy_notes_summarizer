@@ -31,3 +31,4 @@ azure-cognitiveservices-speech>=1.23.0
 # azure-ai-openai wheels are platform/Python-version dependent; install only if
 # you use Azure OpenAI features:
 # azure-ai-openai>=1.0.0
+faster-whisper>=1.0.0

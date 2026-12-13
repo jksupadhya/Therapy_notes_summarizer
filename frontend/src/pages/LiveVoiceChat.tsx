@@ -11,6 +11,18 @@ interface ChatMessage {
   speaker: "Doctor" | "Patient";
   text: string;
   timestamp: string;
+  /** Position in the recording, e.g. "00:00:38" (audio transcripts only). */
+  offset?: string;
+}
+
+/** One transcript line: "[00:00:38] Therapist: text" (timestamp only when known). */
+function formatMessage(m: ChatMessage): string {
+  const role = m.speaker === "Doctor" ? "Therapist" : "Client";
+  return `${m.offset ? `[${m.offset}] ` : ""}${role}: ${m.text}`;
+}
+
+function formatTranscript(msgs: ChatMessage[]): string {
+  return msgs.map(formatMessage).join("\n");
 }
 
 // Comprehensive Clinical Phonetic Normalization Map
@@ -102,23 +114,33 @@ const CLINICAL_PHONETIC_CORRECTIONS: [RegExp, string][] = [
   [/\b(b p|blood presure|bloodpresure)\b/gi, "blood pressure"],
   [/\b(o two sat|o2 saturation|oxygen sat|oxygen saturation)\b/gi, "O2 saturation"],
   [/\b(vitals signs|vital sign)\b/gi, "vitals"],
-  [/(?:\bPRN\s*\(\s*as needed\s*\)|\b(p\s*r\s*n|as needed)\b)/gi, "PRN (as needed)"],
-  [/(?:\bBID\s*\(\s*twice daily\s*\)|\b(b\s*i\s*d|twice daily|twice a day)\b)/gi, "BID (twice daily)"],
-  [/(?:\bTID\s*\(\s*3x daily\s*\)|\b(t\s*i\s*d|three times daily|three times a day)\b)/gi, "TID (3x daily)"],
-  [/(?:\bQD\s*\(\s*daily\s*\)|\b(q\s*d|once daily|once a day)\b)/gi, "QD (daily)"],
-  [/(?:\bHS\s*\(\s*at bedtime\s*\)|\b(h\s*s|at bed time|at bedtime)\b)/gi, "HS (at bedtime)"],
+  // Dosing abbreviations. Must be idempotent: speech recognition re-sends interim text, so
+  // these run again on already-corrected text. Each rule skips text it has already expanded
+  // (lookbehind / lookahead), otherwise "as needed" grows into "PRN (PRN (as needed))".
+  [/\bp\s*r\s*n\b(?!\s*\()/gi, "PRN (as needed)"],
+  [/(?<!PRN \()\bas needed\b/gi, "PRN (as needed)"],
+  [/\bb\s*i\s*d\b(?!\s*\()/gi, "BID (twice daily)"],
+  [/(?<!BID \()\b(twice daily|twice a day)\b/gi, "BID (twice daily)"],
+  [/\bt\s*i\s*d\b(?!\s*\()/gi, "TID (3x daily)"],
+  [/\b(three times daily|three times a day)\b/gi, "TID (3x daily)"],
+  [/\bq\s*d\b(?!\s*\()/gi, "QD (daily)"],
+  [/\b(once daily|once a day)\b/gi, "QD (daily)"],
+  [/\bh\s*s\b(?!\s*\()/gi, "HS (at bedtime)"],
+  [/(?<!HS \()\b(at bed time|at bedtime)\b/gi, "HS (at bedtime)"],
+
+  // Respiratory drugs commonly misheard
+  [/\b(benzana[\s-]?tate|benzo\s?na\s?tate|benzonatate)\b/gi, "Benzonatate"],
+  [/\b(albutarol|al\s?bute\s?rol|albuterol)\b/gi, "Albuterol"],
 ];
 
-function correctClinicalPhonetics(text: string): string {
+export function correctClinicalPhonetics(text: string): string {
   let cleaned = text;
 
-  // 1. Collapse any existing redundant or recursive PRN/BID/TID tags from interim events
-  cleaned = cleaned.replace(/\(?\s*PRN\s*\(\s*(?:as needed|PRN|\(|\)|\s*)+\s*\)?/gi, "PRN (as needed)");
-  cleaned = cleaned.replace(/(?:PRN\s*\(\s*as needed\s*\)\s*)+/gi, "PRN (as needed) ");
-  cleaned = cleaned.replace(/(?:BID\s*\(\s*twice daily\s*\)\s*)+/gi, "BID (twice daily) ");
-  cleaned = cleaned.replace(/(?:TID\s*\(\s*3x daily\s*\)\s*)+/gi, "TID (3x daily) ");
-  cleaned = cleaned.replace(/(?:QD\s*\(\s*daily\s*\)\s*)+/gi, "QD (daily) ");
-  cleaned = cleaned.replace(/(?:HS\s*\(\s*at bedtime\s*\)\s*)+/gi, "HS (at bedtime) ");
+  // 1. Repair nesting left in older transcripts, e.g. "(PRN (PRN (as needed)))" -> "PRN (as needed)"
+  //    Only fixes nested ones and leaves a plain "PRN (as needed)" alone.
+  cleaned = cleaned.replace(/\(*(?:PRN\s*\(\s*){2,}as needed\s*\)+/gi, "PRN (as needed)");
+  cleaned = cleaned.replace(/\(PRN\s*\(\s*as needed\s*\)\s*\)/gi, "PRN (as needed)");
+  cleaned = cleaned.replace(/PRN \(as needed\)(?:\s+PRN \(as needed\))+/gi, "PRN (as needed)");
 
   for (const [pattern, replacement] of CLINICAL_PHONETIC_CORRECTIONS) {
     cleaned = cleaned.replace(pattern, replacement);
@@ -127,6 +149,40 @@ function correctClinicalPhonetics(text: string): string {
   // 2. Normalize punctuation and spaces
   cleaned = cleaned.replace(/\s{2,}/g, " ").replace(/\s+\./g, ".").trim();
   return cleaned;
+}
+
+const SPEAKER_LINE_RE =
+  /^\s*(?:\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*)?(Doctor|Dr|Therapist|Clinician|Counsel+or|Patient|Client):\s*(.*)$/i;
+
+// Parse "[00:00:38] Therapist: ..." lines. Unlabelled lines keep the previous speaker for now;
+// the speaker-role model fills them in afterwards.
+// Lines like "— end of transcript —" or "***" that aren't anyone speaking.
+const TRANSCRIPT_MARKER_RE = /^[\s\-—–=*_#.]*(?:(?:start|end|beginning)\s+of\s+(?:the\s+)?(?:transcript|session|recording|conversation)[\s\-—–=*_#.]*)?$/i;
+
+export function parseTranscriptLines(raw: string, idPrefix: string, correct = true): ChatMessage[] {
+  const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  let current: ChatMessage["speaker"] = "Doctor";
+  return raw
+    .split(/\r\n|\r|\n/) // handle Windows line endings
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !TRANSCRIPT_MARKER_RE.test(l))
+    .map((line, idx) => {
+      const match = line.match(SPEAKER_LINE_RE);
+      let text = line;
+      let offset: string | undefined;
+      if (match) {
+        offset = match[1];
+        current = /patient|client/i.test(match[2]) ? "Patient" : "Doctor";
+        text = match[3].trim();
+      }
+      return {
+        id: `${idPrefix}-${Date.now()}-${idx}`,
+        speaker: current,
+        text: correct ? correctClinicalPhonetics(text) : text,
+        timestamp: time,
+        offset,
+      };
+    });
 }
 
 const ACCENT_OPTIONS = [
@@ -149,6 +205,7 @@ export default function LiveVoiceChat() {
   const patientsRef = useRef<PatientSummary[]>([]);
   const [, setAutoAssignedMeds] = useState<Prescription[]>([]);
   const [autoAssignNotice, setAutoAssignNotice] = useState<string | null>(null);
+  const [homeworkNotice, setHomeworkNotice] = useState<string | null>(null);
 
   // Load patients list for auto-prescription assignment
   useEffect(() => {
@@ -171,7 +228,7 @@ export default function LiveVoiceChat() {
   const triggerAutoPrescription = async (msgs: ChatMessage[]) => {
     const patientUser = selectedPatientRef.current;
     if (!patientUser) return;
-    const fullText = msgs.map((m) => `${m.speaker}: ${m.text}`).join("\n");
+    const fullText = formatTranscript(msgs);
     if (!fullText.trim()) return;
 
     try {
@@ -185,6 +242,26 @@ export default function LiveVoiceChat() {
       }
     } catch (e) {
       console.warn("Auto-prescription check failed", e);
+    }
+    triggerAutoHomework(msgs);
+  };
+
+  // Homework the therapist gives in the session -> patient's "My Therapy Homework"
+  const triggerAutoHomework = async (msgs: ChatMessage[]) => {
+    const patientUser = selectedPatientRef.current;
+    if (!patientUser) return;
+    const fullText = formatTranscript(msgs);
+    if (!fullText.trim()) return;
+    try {
+      const res = await api.autoAssignHomework(fullText, patientUser, docName || "");
+      if (res.count > 0) {
+        const patObj = patientsRef.current.find((p) => p.username === patientUser);
+        setHomeworkNotice(
+          `📝 Homework added for ${patObj?.name || patientUser}: ${res.assigned.map((g) => g.title).join("; ")}`
+        );
+      }
+    } catch (e) {
+      console.warn("Auto-homework check failed", e);
     }
   };
 
@@ -224,34 +301,15 @@ export default function LiveVoiceChat() {
         setErrorMsg("No spoken dialogue detected in the audio file.");
         return;
       }
-      const lines = rawText.split("\n").filter((l: string) => l.trim().length > 0);
-      const newMsgs: ChatMessage[] = [];
-      lines.forEach((line: string, idx: number) => {
-        const match = line.match(/^(Doctor|Patient|Therapist|Clinician):\s*(.*)$/i);
-        if (match) {
-          const spk = /patient/i.test(match[1]) ? "Patient" : "Doctor";
-          newMsgs.push({
-            id: `audio-${Date.now()}-${idx}`,
-            speaker: spk,
-            text: correctClinicalPhonetics(match[2].trim()),
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          });
-        } else {
-          newMsgs.push({
-            id: `audio-${Date.now()}-${idx}`,
-            speaker: idx % 2 === 0 ? "Doctor" : "Patient",
-            text: correctClinicalPhonetics(line.trim()),
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          });
-        }
-      });
+      const newMsgs = parseTranscriptLines(rawText, "audio");
       setMessages(newMsgs);
       syncToSession(newMsgs);
+      triggerAutoHomework(newMsgs);
 
       // Automatically generate note from the newly transcribed audio
       setGeneratingNote(true);
       try {
-        const fullTranscript = newMsgs.map((m) => `${m.speaker}: ${m.text}`).join("\n");
+        const fullTranscript = formatTranscript(newMsgs);
         const noteRes = await api.combinedNote(fullTranscript);
         setGeneratedNote(noteRes.combined_note);
       } catch {
@@ -296,38 +354,35 @@ export default function LiveVoiceChat() {
   // Load existing session transcript if chat is empty
   useEffect(() => {
     if (messages.length === 0 && transcript.trim()) {
-      const parsed: ChatMessage[] = [];
-      const lines = transcript.split("\n").filter((l) => l.trim().length > 0);
-      lines.forEach((line, idx) => {
-        const match = line.match(/^(Doctor|Patient|Therapist|Clinician):\s*(.*)$/i);
-        if (match) {
-          const spk = /patient/i.test(match[1]) ? "Patient" : "Doctor";
-          parsed.push({
-            id: `init-${idx}`,
-            speaker: spk,
-            text: match[2].trim(),
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          });
-        } else {
-          parsed.push({
-            id: `init-${idx}`,
-            speaker: "Doctor",
-            text: line.trim(),
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          });
-        }
-      });
+      const parsed = parseTranscriptLines(transcript, "init", false);
       if (parsed.length > 0) {
         setMessages(parsed);
+      }
+      // some lines have no speaker label, so ask the model who said them
+      const lines = transcript.split(/\r\n|\r|\n/).map((l) => l.trim()).filter((l) => l && !TRANSCRIPT_MARKER_RE.test(l));
+      if (lines.some((l) => !SPEAKER_LINE_RE.test(l))) {
+        api
+          .labelSpeakers(transcript)
+          .then((res) => {
+            if (!res.lines.length) return;
+            const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            const labelled: ChatMessage[] = res.lines.map((l, idx) => ({
+              id: `init-${Date.now()}-${idx}`,
+              speaker: l.role === "Client" ? "Patient" : "Doctor",
+              text: l.text,
+              timestamp: time,
+              offset: l.offset ?? undefined,
+            }));
+            setMessages((prev) => (prev.length === parsed.length ? labelled : prev)); // skip if new lines came in
+          })
+          .catch((e) => console.warn("Speaker labelling failed; keeping line order guess", e));
       }
     }
   }, []);
 
   // Update session transcript whenever messages change
   const syncToSession = (newMessages: ChatMessage[]) => {
-    const formatted = newMessages
-      .map((m) => `${m.speaker}: ${m.text}`)
-      .join("\n");
+    const formatted = formatTranscript(newMessages);
     setTranscript(formatted);
   };
 
@@ -479,6 +534,19 @@ export default function LiveVoiceChat() {
     setEditText("");
   };
 
+  // Fix a wrong speaker label and teach the speaker-role model from the correction
+  const swapSpeaker = (id: string) => {
+    const target = messages.find((m) => m.id === id);
+    if (!target) return;
+    const newSpeaker: ChatMessage["speaker"] = target.speaker === "Doctor" ? "Patient" : "Doctor";
+    const updated = messages.map((m) => (m.id === id ? { ...m, speaker: newSpeaker } : m));
+    setMessages(updated);
+    syncToSession(updated);
+    api
+      .speakerRoleFeedback(target.text, newSpeaker === "Doctor" ? "therapist" : "client")
+      .catch((e) => console.warn("Speaker-role feedback not saved", e));
+  };
+
   const deleteMessage = (id: string) => {
     const updated = messages.filter((m) => m.id !== id);
     setMessages(updated);
@@ -509,33 +577,12 @@ export default function LiveVoiceChat() {
         return;
       }
 
-      // Parse lines into dialogue messages
-      const lines = rawText.split("\n").filter((l: string) => l.trim().length > 0);
-      const newMsgs: ChatMessage[] = [];
-
-      lines.forEach((line: string, idx: number) => {
-        const match = line.match(/^(Doctor|Patient|Therapist|Clinician):\s*(.*)$/i);
-        if (match) {
-          const spk = /patient/i.test(match[1]) ? "Patient" : "Doctor";
-          newMsgs.push({
-            id: `audio-${Date.now()}-${idx}`,
-            speaker: spk,
-            text: correctClinicalPhonetics(match[2].trim()),
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          });
-        } else {
-          newMsgs.push({
-            id: `audio-${Date.now()}-${idx}`,
-            speaker: idx % 2 === 0 ? "Doctor" : "Patient",
-            text: correctClinicalPhonetics(line.trim()),
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          });
-        }
-      });
-
+      // Parse speaker-labelled lines into dialogue messages
+      const newMsgs = parseTranscriptLines(rawText, "audio");
       const updated = [...messages, ...newMsgs];
       setMessages(updated);
       syncToSession(updated);
+      triggerAutoHomework(updated);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to transcribe audio file with Faster-Whisper");
     } finally {
@@ -546,7 +593,7 @@ export default function LiveVoiceChat() {
 
   // Generate Single Unified Clinical Note
   const handleGenerateNote = async () => {
-    const fullTranscript = messages.map((m) => `${m.speaker}: ${m.text}`).join("\n");
+    const fullTranscript = formatTranscript(messages);
     if (!fullTranscript.trim()) {
       setErrorMsg("Please speak, type, or upload conversation dialogue first.");
       return;
@@ -846,7 +893,7 @@ export default function LiveVoiceChat() {
                 fontWeight: 600,
               }}
               onClick={() => {
-                const fullTranscript = messages.map((m) => `${m.speaker}: ${m.text}`).join("\n");
+                const fullTranscript = formatTranscript(messages);
                 setTranscript(fullTranscript);
                 navigate("/medications?tab=extracted");
               }}
@@ -953,6 +1000,15 @@ export default function LiveVoiceChat() {
             onClick={() => navigate(`/medications?patient=${selectedPatient}`)}
           >
             Open Prescriptions Registry →
+          </button>
+        </div>
+      )}
+
+      {homeworkNotice && (
+        <div className="alert alert-success" style={{ marginBottom: "1rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem" }}>
+          <span>{homeworkNotice}</span>
+          <button className="btn btn-secondary btn-sm" onClick={() => setHomeworkNotice(null)} aria-label="Dismiss">
+            ✕
           </button>
         </div>
       )}
@@ -1079,9 +1135,14 @@ export default function LiveVoiceChat() {
                       color: "var(--muted)",
                     }}
                   >
-                    <span>{isDoc ? "🩺 Doctor" : "👤 Patient"}</span>
-                    <span>•</span>
-                    <span>{m.timestamp}</span>
+                    <span
+                      title={m.offset ? "Time in recording" : undefined}
+                      style={{ fontVariantNumeric: "tabular-nums", fontWeight: 600 }}
+                    >
+                      {m.offset ?? m.timestamp}
+                    </span>
+                    <span>·</span>
+                    <span>{isDoc ? "Therapist" : "Client"}</span>
 
                     {/* Inline Edit & Delete Triggers */}
                     {!isEditing && (
@@ -1099,6 +1160,20 @@ export default function LiveVoiceChat() {
                           title="Edit text to fix any misrecognized word"
                         >
                           ✏️
+                        </button>
+                        <button
+                          onClick={() => swapSpeaker(m.id)}
+                          style={{
+                            background: "transparent",
+                            border: "none",
+                            cursor: "pointer",
+                            padding: "0 0.2rem",
+                            fontSize: "0.75rem",
+                            color: "var(--muted)",
+                          }}
+                          title={`Wrong speaker? Mark as ${isDoc ? "Patient" : "Doctor"} (also trains the speaker model)`}
+                        >
+                          ⇄
                         </button>
                         <button
                           onClick={() => deleteMessage(m.id)}
@@ -1273,9 +1348,6 @@ export default function LiveVoiceChat() {
             >
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                 <span style={{ fontWeight: 600 }}>📋 Unified Clinical Session Note</span>
-                <span className="pill pill-ok" style={{ fontSize: "0.75rem" }}>
-                  Ensemble ML (88% Acc)
-                </span>
               </div>
               <button
                 className="btn btn-secondary"

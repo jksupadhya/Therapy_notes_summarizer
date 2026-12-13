@@ -1,4 +1,5 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { api } from "./api";
 
 export type UserRole = "therapist" | "patient";
 
@@ -7,6 +8,9 @@ interface AuthState {
   username: string;
   name: string;
   role: UserRole;
+  /** The signed-in patient's profile picture (data URL), or "". */
+  photo: string;
+  setPhoto: (p: string) => void;
   login: (token: string, username: string, name?: string, role?: UserRole) => void;
   logout: () => void;
 }
@@ -23,6 +27,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [username, setUsername] = useState<string>(() => localStorage.getItem(USER_KEY) || "");
   const [name, setName] = useState<string>(() => localStorage.getItem(NAME_KEY) || "");
   const [role, setRole] = useState<UserRole>(() => (localStorage.getItem(ROLE_KEY) as UserRole) || "therapist");
+
+  const [photo, setPhoto] = useState("");
+
+  useEffect(() => {
+    if (!token) {
+      setPhoto("");
+      return;
+    }
+    let cancelled = false;
+    (role === "patient" ? api.getMyProfile(token) : api.getMyDoctorProfile(token))
+      .then((res) => !cancelled && setPhoto(res.photo || ""))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token, role]);
 
   const login = (newToken: string, newUser: string, newName?: string, newRole?: UserRole) => {
     const userRole = newRole || "therapist";
@@ -49,7 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ token, username, name, role, login, logout }}>
+    <AuthContext.Provider value={{ token, username, name, role, photo, setPhoto, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

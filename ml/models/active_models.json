@@ -1,0 +1,4 @@
+{
+  "soap": "soap_random_forest.joblib",
+  "birp": "birp_random_forest.joblib"
+}

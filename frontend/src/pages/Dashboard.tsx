@@ -4,6 +4,10 @@ import { useAuth } from "../auth";
 import { useSession } from "../session";
 import { api, type PatientSummary, type ChatThread, type ChatMessage } from "../api";
 import Header from "../components/Header";
+import Avatar from "../components/Avatar";
+import LabDocuments from "../components/LabDocuments";
+import PatientProfileCard,{ profileAge } from "../components/PatientProfileCard";
+import HomeworkCard from "../components/HomeworkCard";
 
 function Metric({ label, value }: { label: string; value: string | number }) {
   return (
@@ -28,7 +32,7 @@ const QUICK_CHAT_PROMPTS = [
 ];
 
 export default function Dashboard() {
-  const { username, name: doctorName } = useAuth();
+  const { username, name: doctorName, token } = useAuth();
   const { file, transcript, summary, entities, soap, birp, riskFlags, medications } = useSession();
   const navigate = useNavigate();
 
@@ -177,10 +181,16 @@ export default function Dashboard() {
   // Filter patients by search term
   const filteredPatients = patients.filter((p) => {
     const term = search.toLowerCase();
+    const prof = p.profile || {};
+    const age = profileAge(prof);
     return (
       p.name.toLowerCase().includes(term) ||
       p.username.toLowerCase().includes(term) ||
-      (p.email && p.email.toLowerCase().includes(term))
+      (p.email && p.email.toLowerCase().includes(term)) ||
+      (age != null && String(age) === term.trim()) ||
+      [prof.phone, prof.gender, prof.medical_conditions, prof.allergies, prof.occupation].some(
+        (v) => v && v.toLowerCase().includes(term)
+      )
     );
   });
 
@@ -249,7 +259,19 @@ export default function Dashboard() {
                     <tr key={p.id} style={{ borderBottom: "1px solid var(--border)" }}>
                       {/* Patient Name & User */}
                       <td style={{ padding: "0.85rem" }}>
-                        <div style={{ fontWeight: 700, color: "var(--text)" }}>{p.name}</div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                          <Avatar name={p.name} photo={p.photo} size={36} />
+                          <div style={{ fontWeight: 700, color: "var(--text)" }}>{p.name}</div>
+                        </div>
+                        <div className="muted" style={{ fontSize: "0.8rem" }}>
+                          {[
+                            profileAge(p.profile) != null ? `${profileAge(p.profile)} yrs` : null,
+                            p.profile?.gender,
+                            p.profile?.phone,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "No personal details yet"}
+                        </div>
                         <div className="muted" style={{ fontSize: "0.8rem" }}>
                           @{p.username} {p.email && `· ${p.email}`}
                         </div>
@@ -658,7 +680,8 @@ export default function Dashboard() {
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", borderBottom: "1px solid var(--border)", paddingBottom: "0.75rem", marginBottom: "1rem" }}>
-              <div>
+              <Avatar name={selectedPatient.name} photo={selectedPatient.photo} size={56} />
+              <div style={{ flex: 1, marginLeft: "0.85rem" }}>
                 <span className="eyebrow" style={{ color: "var(--primary-dark)" }}>Clinical Chart</span>
                 <h3>{selectedPatient.name}</h3>
                 <div className="muted" style={{ fontSize: "0.85rem" }}>
@@ -669,6 +692,19 @@ export default function Dashboard() {
                 ✕ Close
               </button>
             </div>
+
+            <PatientProfileCard
+              username={selectedPatient.username}
+              profile={selectedPatient.profile}
+              onSaved={(profile) => {
+                setSelectedPatient({ ...selectedPatient, profile });
+                setPatients((list) => list.map((x) => (x.username === selectedPatient.username ? { ...x, profile } : x)));
+              }}
+            />
+
+            <LabDocuments token={token || ""} username={selectedPatient.username} viewer="staff" />
+
+            <HomeworkCard username={selectedPatient.username} therapistName={doctorName || username} />
 
             {/* Next Appointment Card */}
             <div className="card" style={{ marginBottom: "1rem", background: "#f8fafc" }}>
@@ -733,6 +769,38 @@ export default function Dashboard() {
               ) : (
                 <p className="muted" style={{ marginTop: "0.25rem" }}>No active medications listed.</p>
               )}
+            </div>
+
+            {/* Summarized Clinical Notes for this Patient */}
+            <div className="card" style={{ marginBottom: "1rem", background: "linear-gradient(to right, #f8fafc, #f0fdfa)", border: "1px solid #ccfbf1" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                <div>
+                  <span className="eyebrow" style={{ color: "var(--accent)" }}>Clinical Summaries</span>
+                  <h4 style={{ margin: 0 }}>Separate Notes for {selectedPatient.name}</h4>
+                </div>
+                <div style={{ display: "flex", gap: "0.5rem" }}>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      const u = selectedPatient.username;
+                      setSelectedPatient(null);
+                      navigate(`/summary?patient=${encodeURIComponent(u)}&view=archive`);
+                    }}
+                  >
+                    📂 View Patient's Notes
+                  </button>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const u = selectedPatient.username;
+                      setSelectedPatient(null);
+                      navigate(`/summary?patient=${encodeURIComponent(u)}`);
+                    }}
+                  >
+                    ✍️ + New Note
+                  </button>
+                </div>
+              </div>
             </div>
 
             {/* Quick Actions */}

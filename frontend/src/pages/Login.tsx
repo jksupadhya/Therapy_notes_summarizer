@@ -1,7 +1,31 @@
+import PhoneInput from "../components/PhoneInput";
 import { useState, type FormEvent } from "react";
-import { api } from "../api";
+import { api, type PatientProfile } from "../api";
 import { useAuth } from "../auth";
 import Header from "../components/Header";
+
+const EMPTY_PROFILE = {
+  date_of_birth: "",
+  age: "",
+  gender: "",
+  phone: "",
+  address: "",
+  occupation: "",
+  marital_status: "",
+  blood_group: "",
+  allergies: "",
+  medical_conditions: "",
+  emergency_contact_name: "",
+  emergency_contact_phone: "",
+};
+
+export function ageFromDob(dob: string): number {
+  const d = new Date(dob + "T00:00:00");
+  const t = new Date();
+  let age = t.getFullYear() - d.getFullYear();
+  if (t.getMonth() < d.getMonth() || (t.getMonth() === d.getMonth() && t.getDate() < d.getDate())) age--;
+  return age;
+}
 
 type PortalType = "admin" | "patient";
 type PatientMode = "signin" | "register";
@@ -26,6 +50,9 @@ export default function Login() {
   const [regUser, setRegUser] = useState("");
   const [regPass, setRegPass] = useState("");
   const [regEmail, setRegEmail] = useState("");
+  const [regProfile, setRegProfile] = useState(EMPTY_PROFILE);
+  const setProfileField = (k: keyof typeof EMPTY_PROFILE, v: string) =>
+    setRegProfile((p) => ({ ...p, [k]: v }));
 
   // Forgot Password fields & state
   const [forgotIdentifier, setForgotIdentifier] = useState("");
@@ -81,12 +108,21 @@ export default function Login() {
     setForgotSuccessMsg("");
     setLoading(true);
     try {
+      const profile: PatientProfile = {};
+      for (const [k, v] of Object.entries(regProfile)) {
+        if (String(v).trim()) (profile as Record<string, string | number>)[k] = k === "age" ? Number(v) : String(v).trim();
+      }
+      if (profile.age === undefined && !profile.date_of_birth) {
+        setError("Please enter your date of birth or age.");
+        return;
+      }
       const res = await api.register({
         name: regName,
         username: regUser,
         password: regPass,
         role: "patient",
         email: regEmail,
+        profile,
       });
       login(res.token, res.username, res.name, res.role);
     } catch (err) {
@@ -676,6 +712,157 @@ export default function Login() {
                           onChange={(e) => setRegEmail(e.target.value)}
                           placeholder="jordan@example.com"
                         />
+                      </div>
+
+                      <h4 style={{ margin: "1.1rem 0 0.4rem" }}>Personal details</h4>
+                      <div className="reg-grid">
+                        <div className="field">
+                          <label htmlFor="reg-dob">Date of Birth</label>
+                          <input
+                            id="reg-dob"
+                            type="date"
+                            max={new Date().toISOString().slice(0, 10)}
+                            value={regProfile.date_of_birth}
+                            onChange={(e) => {
+                              const dob = e.target.value;
+                              setProfileField("date_of_birth", dob);
+                              if (dob) setProfileField("age", String(ageFromDob(dob)));
+                            }}
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="reg-age">Age *</label>
+                          <input
+                            id="reg-age"
+                            type="number"
+                            min={0}
+                            max={120}
+                            value={regProfile.age}
+                            onChange={(e) => setProfileField("age", e.target.value)}
+                            readOnly={!!regProfile.date_of_birth}
+                            title={regProfile.date_of_birth ? "Calculated from date of birth" : undefined}
+                            placeholder="Years"
+                            required
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="reg-gender">Gender *</label>
+                          <select
+                            id="reg-gender"
+                            value={regProfile.gender}
+                            onChange={(e) => setProfileField("gender", e.target.value)}
+                            required
+                          >
+                            <option value="">Select…</option>
+                            <option>Female</option>
+                            <option>Male</option>
+                            <option>Non-binary</option>
+                            <option>Other</option>
+                            <option value="prefer not to say">Prefer not to say</option>
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="reg-phone">Phone *</label>
+                          <PhoneInput
+                            id="reg-phone"
+                            value={regProfile.phone}
+                            onChange={(v) => setProfileField("phone", v)}
+                            required
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="reg-occupation">Occupation</label>
+                          <input
+                            id="reg-occupation"
+                            type="text"
+                            value={regProfile.occupation}
+                            onChange={(e) => setProfileField("occupation", e.target.value)}
+                            placeholder="e.g. Teacher"
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="reg-marital">Marital Status</label>
+                          <select
+                            id="reg-marital"
+                            value={regProfile.marital_status}
+                            onChange={(e) => setProfileField("marital_status", e.target.value)}
+                          >
+                            <option value="">Select…</option>
+                            <option>Single</option>
+                            <option>Married</option>
+                            <option>Divorced</option>
+                            <option>Widowed</option>
+                            <option>Separated</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="field">
+                        <label htmlFor="reg-address">Address</label>
+                        <input
+                          id="reg-address"
+                          type="text"
+                          autoComplete="street-address"
+                          value={regProfile.address}
+                          onChange={(e) => setProfileField("address", e.target.value)}
+                          placeholder="Street, city"
+                        />
+                      </div>
+
+                      <h4 style={{ margin: "1.1rem 0 0.4rem" }}>Medical details (optional)</h4>
+                      <div className="reg-grid">
+                        <div className="field">
+                          <label htmlFor="reg-blood">Blood Group</label>
+                          <select
+                            id="reg-blood"
+                            value={regProfile.blood_group}
+                            onChange={(e) => setProfileField("blood_group", e.target.value)}
+                          >
+                            <option value="">Select…</option>
+                            {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((b) => (
+                              <option key={b}>{b}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="reg-allergies">Allergies</label>
+                          <input
+                            id="reg-allergies"
+                            type="text"
+                            value={regProfile.allergies}
+                            onChange={(e) => setProfileField("allergies", e.target.value)}
+                            placeholder="e.g. Penicillin"
+                          />
+                        </div>
+                      </div>
+                      <div className="field">
+                        <label htmlFor="reg-conditions">Existing Medical Conditions</label>
+                        <input
+                          id="reg-conditions"
+                          type="text"
+                          value={regProfile.medical_conditions}
+                          onChange={(e) => setProfileField("medical_conditions", e.target.value)}
+                          placeholder="e.g. Asthma, hypertension"
+                        />
+                      </div>
+                      <div className="reg-grid">
+                        <div className="field">
+                          <label htmlFor="reg-em-name">Emergency Contact</label>
+                          <input
+                            id="reg-em-name"
+                            type="text"
+                            value={regProfile.emergency_contact_name}
+                            onChange={(e) => setProfileField("emergency_contact_name", e.target.value)}
+                            placeholder="Name & relation"
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="reg-em-phone">Emergency Phone</label>
+                          <PhoneInput
+                            id="reg-em-phone"
+                            value={regProfile.emergency_contact_phone}
+                            onChange={(v) => setProfileField("emergency_contact_phone", v)}
+                          />
+                        </div>
                       </div>
 
                       {error && (

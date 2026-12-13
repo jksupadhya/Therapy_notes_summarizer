@@ -56,3 +56,9 @@ Thumbs.db
 *.bak
 *.backup
 node_modules/
+
+# Clinician corrections from the real-time trainer (contain session text)
+data/feedback/
+
+# Local virtualenv (was committed by mistake)
+.venv/

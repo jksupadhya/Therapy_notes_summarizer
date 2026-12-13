@@ -24,10 +24,12 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy backend code, models, and data
+# Copy backend code, AI helpers, trained models, data and samples
 COPY backend/ ./backend/
-COPY models/ ./models/
+COPY utils/ ./utils/
+COPY ml/ ./ml/
 COPY data/ ./data/
+COPY samples/ ./samples/
 
 # Copy built frontend from Stage 1 into frontend/dist
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist

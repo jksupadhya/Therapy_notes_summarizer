@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   app:
     build:
@@ -12,8 +10,9 @@ services:
       - HOST=0.0.0.0
       - PORT=8000
       - RELOAD=false
-      - DATABASE_PATH=/app/data/therapy_notes.db
     volumes:
-      # Persist SQLite database across container restarts
+      # Persist the RAG index and clinician corrections across restarts
       - ./data:/app/data
+    env_file:
+      - .env
     restart: unless-stopped

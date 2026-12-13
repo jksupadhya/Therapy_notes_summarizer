@@ -7,3 +7,11 @@ node_modules
 frontend/node_modules
 .DS_Store
 *.log
+
+# Never ship secrets, local state, or optional large models
+.env
+uploads
+data/chromadb
+data/feedback
+ml/models/flan_t5_response
+frontend/dist

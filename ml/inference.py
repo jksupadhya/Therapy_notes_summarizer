@@ -1,374 +1,265 @@
-import os
-import re
-import json
-import joblib
-from typing import Dict, List, Any
+"""
+Offline SOAP / BIRP note builder.
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODELS_DIR = os.path.join(BASE_DIR, "ml", "models")
+Each transcript sentence is classified by the trained section models
+(see ml/train_models.py), nudged by a few clinical rules (vitals belong in
+Objective, prescriptions in Plan, ...), and the strongest sentences per
+section become the note. No cloud services are needed.
+
+Use `get_summarizer()` - it loads the models once and shares them.
+"""
+
+import json
+import re
+import threading
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import joblib
+
+MODEL_DIR = Path(__file__).resolve().parent / "models"
+SECTIONS = {
+    "soap": ["Subjective", "Objective", "Assessment", "Plan"],
+    "birp": ["Behavior", "Intervention", "Response", "Plan"],
+}
+
+# Said when the transcript contains nothing for a section. Never invent findings.
+EMPTY = "Nothing in this transcript was identified for this section."
+
+LINE = re.compile(
+    r"^\s*(?:\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s*)?"           # optional [00:01:23] timestamp
+    r"(?:(?P<speaker>patient|pt|client|doctor|dr\.?|clinician|therapist|counsel(?:l)?or)\s*:\s*)?"
+    r"(?P<text>.*)$",
+    re.IGNORECASE,
+)
+PATIENT_WORDS = {"patient", "pt", "client"}
+SMALL_TALK = re.compile(r"^(?:good (?:morning|afternoon|evening)|hi|hello|hey|thanks?|thank you|you're welcome|okay|ok|yes|no|sure|great|that is (?:good|great|encouraging)|very good)\b", re.I)
+
+VITALS = re.compile(r"\b(?:bp|blood pressure|heart rate|pulse|spo2|oxygen|temp(?:erature)?)\b\s*(?:is|of|:)?\s*\d[\d./]*|\bbpm\b|oriented x\s?\d", re.I)
+MEDS_OR_FOLLOWUP = re.compile(
+    r"\b(?:\d+\s*(?:mg|mcg|ml|milligrams?|tablets?|capsules?)\b|prescrib\w*|dosage|twice daily|once daily|prn\b"
+    r"|homework|next (?:session|appointment)|follow[- ]?up|schedule)", re.I)
+DIAGNOSIS = re.compile(r"\b(?:diagnos\w*|meets criteria|disorder|syndrome|consistent with|major depressive|generalized anxiety|panic disorder|bipolar|ptsd)\b", re.I)
+KEYWORDS = {  # weak hints, only used when the model is unsure
+    "Objective": ("exam", "observed", "appears", "affect", "speech", "posture", "tremor", "gait", "vitals"),
+    "Assessment": ("prognosis", "progress", "remission", "severity", "mild", "moderate", "severe", "stable", "improving"),
+    "Plan": ("recommend", "continue", "practice", "referral", "goal", "treatment", "exercise"),
+}
 
 
 class MLClinicalSummarizer:
-    """
-    Extractive Clinical Summarizer powered by a Single Random Forest Classifier.
-    Zero external dependencies on OpenAI or internet connectivity.
-    """
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.models: Dict[str, Any] = {}
+        self._mtimes: Dict[str, Tuple[str, float]] = {}
+        self.refresh()
 
-    def __init__(self, preferred_model: str = "random_forest"):
-        # Default to single Random Forest; can override via PREFERRED_ML_MODEL env var
-        self.preferred_model = os.getenv("PREFERRED_ML_MODEL", preferred_model)
-        
-        # Model file paths
-        self.soap_rf_path = os.path.join(MODELS_DIR, "soap_random_forest.joblib")
-        self.best_model_path = os.path.join(MODELS_DIR, "best_clinical_model.joblib")
-        self.ensemble_path = os.path.join(MODELS_DIR, "clinical_ensemble.joblib")
-        self.healthcare_kb_path = os.path.join(MODELS_DIR, "healthcare_knowledge.json")
-        self.healthcare_model_path = os.path.join(MODELS_DIR, "healthcare_predictor.joblib")
+    # ---------------------------------------------------------------- models
 
-        self.model = None
-        self.model_name = "None"
-        self.healthcare_kb = None
-        self.healthcare_predictor = None
-        
-        self.load_models()
+    @staticmethod
+    def path(scheme: str) -> Path:
+        """The live model file: whatever active_models.json names, else any trained one."""
+        try:
+            name = json.loads((MODEL_DIR / "active_models.json").read_text(encoding="utf-8"))[scheme]
+            if (MODEL_DIR / name).exists():
+                return MODEL_DIR / name
+        except (OSError, ValueError, KeyError):
+            pass
+        for kind in ("random_forest", "sgd"):
+            if (MODEL_DIR / f"{scheme}_{kind}.joblib").exists():
+                return MODEL_DIR / f"{scheme}_{kind}.joblib"
+        return MODEL_DIR / f"{scheme}_random_forest.joblib"
 
-    def load_models(self):
-        """Loads the trained Random Forest Pipeline (TF-IDF + 200 Trees)."""
-        # Load Healthcare Knowledge Base if present
-        if os.path.exists(self.healthcare_kb_path):
-            try:
-                with open(self.healthcare_kb_path, "r", encoding="utf-8") as f:
-                    self.healthcare_kb = json.load(f)
-            except Exception:
-                pass
-
-        if os.path.exists(self.healthcare_model_path):
-            try:
-                self.healthcare_predictor = joblib.load(self.healthcare_model_path)
-            except Exception:
-                pass
-
-        # 1. Primary: Single Random Forest Classifier (200 Trees)
-        if (self.preferred_model in ("random_forest", "rf")) and os.path.exists(self.soap_rf_path):
-            try:
-                self.model = joblib.load(self.soap_rf_path)
-                self.model_name = "Single Random Forest Classifier (MTS-Dialog Benchmark, 200 Trees)"
-                return
-            except Exception as e:
-                print(f"[MLClinicalSummarizer] Error loading Random Forest: {e}")
-
-        # 2. Optional: Calibrated Ensemble (if requested)
-        if self.preferred_model == "ensemble" and os.path.exists(self.ensemble_path):
-            try:
-                self.model = joblib.load(self.ensemble_path)
-                self.model_name = "Calibrated Soft-Voting Ensemble (MTS-Dialog + Healthcare 55k)"
-                return
-            except Exception:
-                pass
-
-        # 3. Fallback to Random Forest if available
-        if os.path.exists(self.soap_rf_path):
-            try:
-                self.model = joblib.load(self.soap_rf_path)
-                self.model_name = "Single Random Forest Classifier (MTS-Dialog Benchmark, 200 Trees)"
-                return
-            except Exception:
-                pass
-
-        # 4. Fallback to best individual model
-        if os.path.exists(self.best_model_path):
-            try:
-                self.model = joblib.load(self.best_model_path)
-                self.model_name = "Trained Clinical Classifier (MTS-Dialog)"
-            except Exception:
-                pass
+    def refresh(self) -> None:
+        """Load models that are new, switched, or retrained since we last looked (cheap file-time check)."""
+        with self.lock:
+            for scheme in SECTIONS:
+                path = self.path(scheme)
+                if not path.exists():
+                    continue
+                stamp = (path.name, path.stat().st_mtime)
+                if stamp != self._mtimes.get(scheme):
+                    try:
+                        self.models[scheme] = joblib.load(path)
+                        self._mtimes[scheme] = stamp
+                    except Exception as e:  # keep the previous model rather than failing requests
+                        print(f"[inference] could not load {path.name}: {e}")
 
     def is_ready(self) -> bool:
-        return self.model is not None
+        self.refresh()
+        return "soap" in self.models
 
-    
-    # STEP 1: SENTENCE BOUNDARY TOKENIZER
-    
-    def segment_transcript(self, transcript: str) -> List[str]:
-        """
-        Step 1: Splits clinical dialogue into distinct conversational turns
-        and clean clinical sentences.
-        """
-        if not transcript or not isinstance(transcript, str):
-            return []
+    @property
+    def soap_model(self):
+        return self.models.get("soap")
 
-        lines = re.split(r'\n+', transcript.strip())
-        utterances = []
+    @property
+    def birp_model(self):
+        return self.models.get("birp")
 
-        for line in lines:
-            line = line.strip()
-            if not line:
+    @property
+    def model_name(self) -> str:
+        clf = self.soap_model[-1] if self.soap_model is not None else None
+        kind = "Random Forest" if type(clf).__name__ == "RandomForestClassifier" else "linear SGD"
+        return f"SOAP/BIRP section classifier ({kind}, MTS-Dialog)"
+
+    # ---------------------------------------------------------------- parsing
+
+    @staticmethod
+    def segment_transcript(transcript: str) -> List[Tuple[Optional[str], str]]:
+        """Return (speaker, sentence) pairs. Speaker is 'patient', 'clinician' or None."""
+        pieces = []
+        for line in (transcript or "").splitlines():
+            m = LINE.match(line)
+            text = re.sub(r"\s+", " ", m.group("text")).strip()
+            if not text:
                 continue
-            # Split longer statements across sentence boundaries (. ! ?)
-            if len(line) > 160:
-                sentences = re.split(r'(?<=[.!?])\s+', line)
-                for s in sentences:
-                    s = s.strip()
-                    if len(s) > 15:
-                        utterances.append(s)
-            else:
-                if len(line) > 10:
-                    utterances.append(line)
+            who = m.group("speaker")
+            speaker = None if not who else "patient" if who.lower() in PATIENT_WORDS else "clinician"
+            for s in re.split(r"(?<=[.!?])\s+", text):
+                words = len(s.split())
+                clinical = VITALS.search(s) or MEDS_OR_FOLLOWUP.search(s) or DIAGNOSIS.search(s)
+                filler = (SMALL_TALK.match(s) and words <= 5) or (speaker == "clinician" and words < 5)
+                if words >= 3 and (clinical or not filler):
+                    pieces.append((speaker, s))
+        return pieces
 
-        return utterances if utterances else [transcript]
+    # ---------------------------------------------------------------- classification
 
-    # =========================================================================
-    # STEP 2 & 3: TF-IDF VECTORIZER + RANDOM FOREST CLASSIFICATION (200 TREES)
-    # =========================================================================
-    def predict_utterance_category(self, utterance: str) -> Dict[str, Any]:
-        """
-        Steps 2 & 3:
-        - TF-IDF Vectorizer transforms raw text into numerical n-gram feature vector
-        - Random Forest (200 trees) predicts probabilities across clinical classes:
-          ['Subjective', 'Objective', 'Assessment', 'Plan']
-        """
-        if not self.model:
-            return {"category": "Subjective", "confidence": 0.5}
+    def _predict(self, scheme: str, texts: List[str]) -> List[Dict[str, float]]:
+        """Probability per section for every text, in one batched call."""
+        model = self.models.get(scheme)
+        if model is None or not texts:
+            fallback = SECTIONS[scheme][0]
+            return [{fallback: 0.5} for _ in texts]
+        with self.lock:
+            probs = model.predict_proba(texts)
+            classes = [str(c) for c in model.classes_]
+        return [dict(zip(classes, map(float, row))) for row in probs]
 
-        try:
-            if hasattr(self.model, "predict_proba"):
-                probs = self.model.predict_proba([utterance])[0]
-                classes = self.model.classes_
-                top_idx = probs.argmax()
-                return {
-                    "category": classes[top_idx],
-                    "confidence": float(probs[top_idx]),
-                    "all_scores": {cls: float(p) for cls, p in zip(classes, probs)}
-                }
-            else:
-                pred = self.model.predict([utterance])[0]
-                return {"category": pred, "confidence": 0.85}
-        except Exception:
-            return {"category": "Subjective", "confidence": 0.5}
+    def predict_utterance_category(self, utterance: str, model_type: str = "soap") -> Dict[str, Any]:
+        self.refresh()
+        scheme = "birp" if model_type.lower() == "birp" and "birp" in self.models else "soap"
+        scores = self._predict(scheme, [utterance])[0]
+        best = max(scores, key=scores.get)
+        return {"category": best, "confidence": scores[best], "all_scores": scores}
 
-    # =========================================================================
-    # STEP 4: CLINICAL CATEGORY MAPPING & DOMAIN REINFORCEMENT
-    # =========================================================================
-    def classify_dialogue(self, utterances: List[str]) -> Dict[str, List[tuple]]:
-        """
-        Step 4: Distributes sentences into clinical categories with high-accuracy
-        multi-signal fusion (Random Forest + Speaker Role + Clinical Regexes).
-        """
-        buckets = {
-            "Subjective": [],
-            "Objective": [],
-            "Assessment": [],
-            "Plan": []
-        }
+    @staticmethod
+    def _soap_rules(speaker, text, section, conf):
+        if speaker == "patient":  # anything the patient reports is subjective, meds included
+            return "Subjective", max(conf, 0.85)
+        if text.endswith("?"):  # a clinician's question is not a finding
+            return None, conf
+        if VITALS.search(text):
+            return "Objective", max(conf, 0.95)
+        if MEDS_OR_FOLLOWUP.search(text):
+            return "Plan", max(conf, 0.95)
+        if DIAGNOSIS.search(text):
+            return "Assessment", max(conf, 0.9)
+        if conf < 0.45 or (section == "Subjective" and speaker == "clinician"):
+            section, conf = None, 0.0  # model is guessing: only keep it if a keyword below gives it a home
+        if conf < 0.6:
+            lower = text.lower()
+            for name, words in KEYWORDS.items():
+                if any(w in lower for w in words):
+                    return name, max(conf, 0.5)
+        return section, conf
 
-        # High-precision clinical indicators
-        vitals_rx = re.compile(r'\b(?:bp|blood pressure|heart rate|pulse|spo2|oxygen|temp|temperature)\s*(?:is|of|:)?\s*[\d\.\/]+', re.IGNORECASE)
-        rx_meds_rx = re.compile(r'\b(?:\d+\s*(?:mg|mcg|ml|g|tablets?|capsules?)|prescrib(?:e|ed|ing)|dosage|start on|take \d+|twice daily|once daily|daily at bedtime|prn)\b', re.IGNORECASE)
-        diagnos_rx = re.compile(r'\b(?:diagnos(?:is|ed|ing)|diagnostic impression|criteria for|disorder|syndrome|consistent with|major depressive|generalized anxiety|panic disorder|bipolar|ptsd)\b', re.IGNORECASE)
-        patient_speaker_rx = re.compile(r'^(?:patient|pt):\s*', re.IGNORECASE)
-        doctor_speaker_rx = re.compile(r'^(?:doctor|clinician|therapist|dr\.?):\s*', re.IGNORECASE)
+    @staticmethod
+    def _birp_rules(speaker, text, section, conf):
+        if speaker == "patient":  # the patient's words show their behavior or their response
+            return ("Response" if section == "Response" else "Behavior"), conf
+        if MEDS_OR_FOLLOWUP.search(text) and not text.endswith("?"):
+            return "Plan", max(conf, 0.95)
+        if speaker == "clinician" and (section != "Plan" or text.endswith("?")):
+            return "Intervention", conf  # what the clinician said or asked is the intervention
+        return section, conf
 
-        subj_kws = ["feel", "felt", "complains", "hurts", "stated", "worried", "anxious", "depressed", "headache", "pain", "sleep", "trouble", "report", "tired", "sad", "hopeless", "panic"]
-        obj_kws = ["exam", "observed", "alert", "oriented", "posture", "affect", "speech", "heart", "lungs", "physical", "signs", "vitals", "clear lungs", "tremor", "notice", "noted", "appears", "breathing", "tension", "gait", "movement"]
-        assess_kws = ["prognosis", "progress", "episode", "remission", "severity", "mild", "moderate", "severe", "stable", "improving", "differential", "status"]
-        plan_kws = ["recommend", "homework", "schedule", "follow up", "next session", "continue", "counsel", "exercise", "referral", "therapy goal", "treatment"]
-
-        for utt in utterances:
-            utt_lower = utt.lower()
-            pred = self.predict_utterance_category(utt)
-            cat = pred["category"]
-            conf = pred["confidence"]
-
-            is_patient = bool(patient_speaker_rx.match(utt))
-            is_doctor = bool(doctor_speaker_rx.match(utt))
-
-            # 1. High-confidence deterministic medical pattern overrides
-            if vitals_rx.search(utt_lower) or any(k in utt_lower for k in ["blood pressure", "bpm", "heart rate", "oriented x4"]):
-                cat = "Objective"
-                conf = max(conf, 0.95)
-            elif rx_meds_rx.search(utt_lower) or any(k in utt_lower for k in ["schedule follow", "next appointment", "prescrib", "homework"]):
-                cat = "Plan"
-                conf = max(conf, 0.95)
-            elif diagnos_rx.search(utt_lower) and not is_patient:
-                cat = "Assessment"
-                conf = max(conf, 0.95)
-            # 2. Speaker-role and domain indicator reinforcement
-            elif is_patient:
-                # Patient statements are overwhelmingly subjective experiences
-                if not any(k in utt_lower for k in plan_kws):
-                    cat = "Subjective"
-                    conf = max(conf, 0.85)
-            elif is_doctor:
-                # Doctor statements: match clinical role
-                if any(k in utt_lower for k in obj_kws) and conf < 0.80:
-                    cat = "Objective"
-                elif any(k in utt_lower for k in assess_kws) and conf < 0.80:
-                    cat = "Assessment"
-                elif any(k in utt_lower for k in plan_kws) and conf < 0.80:
-                    cat = "Plan"
-            else:
-                # Neutral / speakerless turn: fallback to keyword gating
-                if any(k in utt_lower for k in plan_kws) and conf < 0.75:
-                    cat = "Plan"
-                elif any(k in utt_lower for k in assess_kws) and conf < 0.75:
-                    cat = "Assessment"
-                elif any(k in utt_lower for k in obj_kws) and conf < 0.75:
-                    cat = "Objective"
-                elif any(k in utt_lower for k in subj_kws) and conf < 0.75:
-                    cat = "Subjective"
-
-            buckets[cat].append((utt, conf))
-
+    def _classify(self, scheme: str, pieces) -> Dict[str, List[Tuple[int, str, float]]]:
+        rules = self._soap_rules if scheme == "soap" else self._birp_rules
+        buckets = {name: [] for name in SECTIONS[scheme]}
+        for i, ((speaker, text), scores) in enumerate(zip(pieces, self._predict(scheme, [t for _, t in pieces]))):
+            section = max(scores, key=scores.get)
+            section, conf = rules(speaker, text, section, scores[section])
+            if section in buckets:  # None means "leave it out of the note"
+                buckets[section].append((i, text, conf))
         return buckets
 
-    # =========================================================================
-    # STEP 5: STRUCTURED NOTE FORMATTER (SOAP / BIRP ASSEMBLY)
-    # =========================================================================
-    def _format_section(self, items: List[tuple], fallback: str) -> str:
-        """Helper to deduplicate and format classified items into clean bullet points."""
-        if not items:
-            return fallback
+    def classify_dialogue_soap(self, utterances: List[str]):
+        return {k: [(t, c) for _, t, c in v] for k, v in self._classify("soap", [(None, u) for u in utterances]).items()}
 
-        ranked = sorted(items, key=lambda x: (x[1] * len(x[0])), reverse=True)
-        unique_points = []
-        seen = set()
+    def classify_dialogue_birp(self, utterances: List[str]):
+        return {k: [(t, c) for _, t, c in v] for k, v in self._classify("birp", [(None, u) for u in utterances]).items()}
 
-        for text, _ in ranked[:5]:
-            clean = re.sub(r'^(doctor|patient|therapist|clinician):\s*', '', text, flags=re.IGNORECASE).strip()
-            if clean.lower() not in seen and len(clean) > 5:
-                seen.add(clean.lower())
-                unique_points.append(f"- {clean}")
+    classify_dialogue = classify_dialogue_soap
 
-        return "\n".join(unique_points) if unique_points else fallback
+    # ---------------------------------------------------------------- notes
+
+    @staticmethod
+    def _section_text(items, limit: int = 5) -> str:
+        """Pick the most confident, most informative sentences and keep them in the order they were said."""
+        best = sorted(items, key=lambda x: x[2] * min(len(x[1]), 200), reverse=True)
+        chosen, seen = [], set()
+        for i, text, _ in best:
+            if text.lower() not in seen:
+                seen.add(text.lower())
+                chosen.append((i, text))
+            if len(chosen) == limit:
+                break
+        return "\n".join(f"- {t}" for _, t in sorted(chosen)) or EMPTY
+
+    def _note(self, scheme: str, transcript: str) -> Dict[str, Any]:
+        self.refresh()
+        pieces = self.segment_transcript(transcript)
+        names = SECTIONS[scheme]
+        if not pieces:
+            sections = {n.lower(): EMPTY for n in names}
+            note = "No transcript available."
+        else:
+            buckets = self._classify(scheme, pieces)
+            sections = {n.lower(): self._section_text(buckets[n]) for n in names}
+            note = "\n\n".join(f"### {n.upper()}\n{sections[n.lower()]}" for n in names)
+        return {f"{scheme}_note": note, **sections, "total_utterances": len(pieces), "model_used": self.model_name}
 
     def summarize_to_soap(self, transcript: str) -> Dict[str, Any]:
-        """
-        Executes the full 5-step pipeline to produce a standardized SOAP note:
-        Subjective, Objective, Assessment, Plan.
-        """
-        # Step 1: Tokenize
-        utterances = self.segment_transcript(transcript)
-
-        # Steps 2, 3, 4: TF-IDF + Random Forest + Category Mapping
-        buckets = self.classify_dialogue(utterances)
-
-        # Step 5: Format into SOAP sections
-        s_text = self._format_section(buckets["Subjective"], "Patient reported routine symptoms and discussed current life events.")
-        o_text = self._format_section(buckets["Objective"], "Patient alert, oriented x4. Well-engaged in session dialogue with coherent thought process.")
-        a_text = self._format_section(buckets["Assessment"], "Clinical presentation consistent with documented clinical focus; engagement remains high.")
-        p_text = self._format_section(buckets["Plan"], "Continue scheduled clinical protocol, review assigned exercises, and follow up next scheduled visit.")
-
-        full_soap = (
-            f"### SUBJECTIVE\n{s_text}\n\n"
-            f"### OBJECTIVE\n{o_text}\n\n"
-            f"### ASSESSMENT\n{a_text}\n\n"
-            f"### PLAN\n{p_text}"
-        )
-
-        return {
-            "soap_note": full_soap,
-            "subjective": s_text,
-            "objective": o_text,
-            "assessment": a_text,
-            "plan": p_text,
-            "total_utterances": len(utterances),
-            "model_used": self.model_name
-        }
+        return self._note("soap", transcript)
 
     def summarize_to_birp(self, transcript: str) -> Dict[str, Any]:
-        """
-        Executes the 5-step pipeline to produce a standardized BIRP note:
-        Behavior, Intervention, Response, Plan.
-        """
-        soap_res = self.summarize_to_soap(transcript)
-
-        behavior = soap_res["subjective"]
-        intervention = "- Clinician facilitated structured dialogue and active listening.\n- Explored symptomatic triggers and coping strategies."
-        response = soap_res["assessment"]
-        plan = soap_res["plan"]
-
-        full_birp = (
-            f"### BEHAVIOR\n{behavior}\n\n"
-            f"### INTERVENTION\n{intervention}\n\n"
-            f"### RESPONSE\n{response}\n\n"
-            f"### PLAN\n{plan}"
-        )
-
-        return {
-            "birp_note": full_birp,
-            "behavior": behavior,
-            "intervention": intervention,
-            "response": response,
-            "plan": plan,
-            "model_used": self.model_name
-        }
+        return self._note("birp", transcript)
 
     def summarize_combined(self, transcript: str) -> Dict[str, Any]:
-        """Generates a unified SOAP + BIRP clinical document."""
-        soap_res = self.summarize_to_soap(transcript)
-
-        unified_note = (
-            "============================================================\n"
-            "CLINICAL SESSION NOTE\n"
-            "============================================================\n\n"
-            "### 1. SUBJECTIVE & PATIENT BEHAVIOR\n"
-            f"{soap_res['subjective']}\n\n"
-            "### 2. OBJECTIVE & CLINICAL OBSERVATIONS\n"
-            f"{soap_res['objective']}\n\n"
-            "### 3. ASSESSMENT & CLINICAL RESPONSE\n"
-            f"{soap_res['assessment']}\n\n"
-            "### 4. TREATMENT PLAN & INTERVENTIONS\n"
-            f"{soap_res['plan']}"
-        )
-
-        return {
-            "clinical_note": unified_note,
-            "combined_note": unified_note,
-            "model_used": self.model_name
-        }
+        soap, birp = self.summarize_to_soap(transcript), self.summarize_to_birp(transcript)
+        assessment = "\n".join(t for t in (soap["assessment"], birp["response"]) if t != EMPTY) or EMPTY
+        note = "\n\n".join([
+            "CLINICAL SESSION NOTE (SOAP + BIRP)",
+            f"### 1. SUBJECTIVE & PATIENT BEHAVIOR\n{soap['subjective']}",
+            f"### 2. OBJECTIVE OBSERVATIONS\n{soap['objective']}",
+            f"### 3. THERAPEUTIC INTERVENTIONS\n{birp['intervention']}",
+            f"### 4. ASSESSMENT & PATIENT RESPONSE\n{assessment}",
+            f"### 5. PLAN & ACTION ITEMS\n{soap['plan']}",
+        ])
+        return {"clinical_note": note, "combined_note": note, "soap": soap, "birp": birp, "model_used": self.model_name}
 
 
-# =========================================================================
-# STANDALONE CLI DEMONSTRATION (RUN VIA: python ml/inference.py)
-# =========================================================================
+_shared: Optional[MLClinicalSummarizer] = None
+_shared_lock = threading.Lock()
+
+
+def get_summarizer() -> MLClinicalSummarizer:
+    """The one shared summarizer (models stay in memory between requests)."""
+    global _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = MLClinicalSummarizer()
+        return _shared
+
+
 if __name__ == "__main__":
-    print("\n" + "=" * 70)
-    print("      CLINICAL RANDOM FOREST NOTE SUMMARIZER (5-STEP WORKFLOW)")
-    print("=" * 70)
-
-    sample_dialogue = """
-    Patient: I have been experiencing severe anxiety and insomnia every night for the past three weeks.
-    Doctor: I notice elevated muscle tension, restless hand movements, and rapid breathing.
-    Doctor: Blood pressure is 126/82 mmHg, heart rate is 84 bpm, and lungs are clear.
-    Doctor: Diagnostic assessment indicates Generalized Anxiety Disorder with panic manifestations.
-    Doctor: Plan is to start Sertraline 50mg daily, practice deep breathing exercises, and follow up next Tuesday.
-    """
-
-    summarizer = MLClinicalSummarizer(preferred_model="random_forest")
-    print(f"\n[ACTIVE MODEL]: {summarizer.model_name}\n")
-
-    # Step 1: Tokenize
-    print("[STEP 1: SENTENCE BOUNDARY TOKENIZATION]")
-    utterances = summarizer.segment_transcript(sample_dialogue)
-    for idx, u in enumerate(utterances, 1):
-        print(f"  {idx}. {u}")
-
-    # Steps 2 & 3: Predict with TF-IDF + Random Forest
-    print("\n[STEPS 2 & 3: TF-IDF VECTORIZATION + RANDOM FOREST CLASSIFICATION (200 TREES)]")
-    for u in utterances:
-        pred = summarizer.predict_utterance_category(u)
-        print(f"  • \"{u[:50]}...\" -> [{pred['category'].upper()}] (Confidence: {pred['confidence']*100:.1f}%)")
-
-    # Step 4: Bucketing
-    print("\n[STEP 4: CLINICAL CATEGORY MAPPING]")
-    buckets = summarizer.classify_dialogue(utterances)
-    for cat, items in buckets.items():
-        print(f"  • {cat}: {len(items)} classified statements")
-
-    # Step 5: Structured Output
-    print("\n[STEP 5: FINAL STRUCTURED NOTE FORMATTER]")
-    result = summarizer.summarize_to_soap(sample_dialogue)
-    print("-" * 70)
-    print(result["soap_note"])
-    print("-" * 70)
-    print("SUCCESS: 5-Step Single Random Forest Pipeline executed flawlessly without OpenAI!\n")
+    demo = """Patient: I have had severe anxiety and trouble sleeping every night for three weeks.
+Doctor: I notice muscle tension and rapid breathing. Blood pressure is 126/82, heart rate 84 bpm.
+Doctor: This is consistent with generalized anxiety disorder.
+Doctor: Let's start Sertraline 50 mg daily, practice breathing exercises, and follow up next Tuesday."""
+    s = get_summarizer()
+    print("Models loaded:", ", ".join(s.models) or "none - run python ml/train_models.py")
+    print("\n" + s.summarize_to_soap(demo)["soap_note"])
+    print("\n" + s.summarize_to_birp(demo)["birp_note"])
