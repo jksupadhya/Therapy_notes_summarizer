@@ -90,7 +90,8 @@ def _deliver(email: str, code: str, purpose: str, ttl: int) -> None:
             _send_email(email, code, purpose, ttl)
             last_send.update(ok=True, error=None, at=time.time())
         except Exception as exc:
-            reason = type(exc).__name__ + (f" {getattr(exc, 'smtp_code', '')}".rstrip() if getattr(exc, "smtp_code", None) else "")
+            code = getattr(exc, "smtp_code", None) or getattr(exc, "code", None) or getattr(exc, "errno", None)
+            reason = type(exc).__name__ + (f" {code}" if code else "")
             last_send.update(ok=False, error=reason, at=time.time())
             log.error("OTP e-mail failed (%s)", reason)
             raise OtpError("We couldn't send the verification email. Please try again in a moment.", 502)

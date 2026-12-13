@@ -8,12 +8,37 @@ import smtplib
 from email.message import EmailMessage
 
 
+def api_configured() -> bool:
+    """Brevo's HTTPS e-mail API (works where the host blocks SMTP ports, e.g. Render)."""
+    return bool(os.getenv("BREVO_API_KEY", "").strip() and os.getenv("SMTP_FROM", "").strip())
+
+
 def smtp_configured() -> bool:
-    return bool(os.getenv("SMTP_HOST", "").strip() and os.getenv("SMTP_USER", "").strip()
-                and os.getenv("SMTP_PASSWORD", "").strip())
+    """True when some way of sending mail is set up (the name is kept for existing callers)."""
+    return api_configured() or bool(os.getenv("SMTP_HOST", "").strip() and os.getenv("SMTP_USER", "").strip()
+                                    and os.getenv("SMTP_PASSWORD", "").strip())
+
+
+def _send_via_brevo(to: str, subject: str, body: str) -> None:
+    import json
+    import urllib.request
+    sender = os.getenv("SMTP_FROM", "").strip()
+    name, _, addr = sender.rpartition("<")
+    addr = addr.rstrip(">").strip() if addr else sender
+    payload = {"sender": {"email": addr, **({"name": name.strip()} if name.strip() else {})},
+               "to": [{"email": to}], "subject": subject, "textContent": body}
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email", data=json.dumps(payload).encode(), method="POST",
+        headers={"api-key": os.getenv("BREVO_API_KEY", "").strip(), "content-type": "application/json",
+                 "accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        if resp.status >= 300:
+            raise RuntimeError(f"Brevo HTTP {resp.status}")
 
 
 def send_mail(to: str, subject: str, body: str) -> None:
+    if api_configured():
+        return _send_via_brevo(to, subject, body)
     host = os.getenv("SMTP_HOST", "").strip()
     port = int(os.getenv("SMTP_PORT", "587") or 587)
     user = os.getenv("SMTP_USER", "").strip()
